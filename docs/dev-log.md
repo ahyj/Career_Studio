@@ -104,3 +104,9 @@
 - 决策：none 表示“不建议改”，必须显式拒绝，不能接受/应用，避免生成空转 draft；`suggestion_type` 不允许默认 rewrite，避免漏字段被静默当改写；错误码优先 none 而非 blocked（同为 400，语义可接受）。
 - 验证：pytest 37 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
 - 风险：生产 Dify workflow 必须显式输出 `suggestion_type`，可选字段不能用空串，否则整次运行 fail-closed 为 `ai_schema_error`（Dify 资产 v3 契约已按此写）；历史无类型行按 DB 默认 rewrite 处理，不享受 none 守卫。
+
+## P1-6c：建议审核页识别 none（2026-10-23）
+
+- 状态：完成并提交；Lead 抽检 `tsc --noEmit` / `vitest`（8 passed）/ `vite build` 均 exit 0。
+- 做了什么：`Suggestions.vue` 增加类型标签（改写/新增事实/调整顺序/摘要/不建议修改），缺字段显示“未标注类型”而不猜 rewrite；`none` 只显示原文与原因、只保留“拒绝”；错误条改为 `role="alert"` 可见并翻译 `ai_none_not_acceptable` / `ai_suggestion_not_applicable`；apply 成功改绿色 notice；questions 渲染且 rationale 可缺；新增 `suggestionType.ts` 纯函数 + 5 个 vitest。
+- 未验证：无浏览器截图/E2E 视觉回归；历史缺 `suggestion_type` 的行保持原接受/修改能力，若服务端实为 none 会返回 400 并显示中文提示。
