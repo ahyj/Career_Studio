@@ -80,3 +80,11 @@
 - 决策：存储键不含用户输入，真实路径永不返回客户端；校验失败统一 `invalid_file`；提取仍同步执行，迁 Worker 留到 Step 1 收口。
 - 验证：verifier 用临时库独立复现 `..\..\evil.md` / `../../evil.md` 落盘在 STORAGE_DIR 内、storage_key 32 位 hex、伪造 PDF/DOCX/MD 均 400、正常 MD 提取成功（44/44 断言）；评审后加固：后缀改用原始 basename 先校验再截断（防超长非法后缀被截成合法后缀）、`mime_type` 以扩展名白名单为准、`storage_path` 拒绝空/点/分隔符键、测试改为断言 storage 根下无 evil.md 且拒绝时不落盘不建行；最终 **20 passed ×2**；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
 - 遗留 P2：请求体在大小校验前已整体读入内存（缺 body 上限）；DOCX 仅魔数、未校验容器结构/宏；`mime_type` 仍取客户端头；先写盘后写 DB 可能留孤儿文件；上传核心逻辑仍在 `routes.py`（分层债务）；缺 `storage_path` 恶意 key 直测；测试断言依赖系统临时父目录不含同名文件，略脆。
+
+## P1-4：预览 HTML 转义（2026-10-23）
+
+- 状态：完成并提交；Lead 自检 + 独立 verifier PASS（21 passed ×2，独立 XSS 探针 28/28 + item_type 6/6）。
+- 做了什么：`GET /resume-versions/{vid}/preview` 对标题、item_type、`str(data)` 统一 `html.escape(quote=True)`；保持 HTMLResponse 结构、`visible` 过滤与“draft 可预览”的既有行为；新增 draft/confirmed 双预览 XSS 回归测试。
+- 决策：预览端点可被浏览器直接打开，不能依赖 iframe sandbox；`html.escape` 只是 Step 5 模板渲染前的止血，不引入 Jinja2、不改前端。
+- 验证：锁定环境 `pytest` 21 passed ×2；独立探针确认原始 `<script`/`<img`/可执行片段不出现、转义实体与中文保留、`visible=false` 条目不出现；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
+- 遗留 P2：预览未加 CSP/`nosniff`（Step 5 模板统一时补）；`str(data)` 是 Python repr 而非 JSON（展示问题，测试依赖该格式）；真实浏览器渲染/XSS 未做。

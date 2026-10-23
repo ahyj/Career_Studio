@@ -1,4 +1,5 @@
 import hashlib
+from html import escape
 from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
@@ -144,10 +145,21 @@ def read_resumes(session: Session = Depends(db)):
     return list_resumes(session, owner)
 @router.get("/resume-versions/{vid}/preview", response_class=HTMLResponse)
 def preview(vid:str, session:Session=Depends(db)):
+    """渲染简历版本的 HTML 预览。
+
+    为什么在服务端统一转义：预览端点可被浏览器直接打开（不经过前端），
+    不能依赖 iframe sandbox 兜底；标题或条目正文里一旦带 <script>，
+    就会在本端点自身的安全上下文里执行。
+    quote=True 连单双引号一起转义：条目 data 是 JSON，序列化后可能出现在
+    属性上下文，只转 < > 不足以阻断引号闭合。
+    Step 5 会把这里替换成统一模板渲染（Jinja2 + PDF），届时转义由模板负责，
+    本函数里的 html.escape 只是止血，不是最终渲染器。
+    """
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
     if not v: err("version_not_found",404)
-    items="".join(f"<section><h3>{i.item_type}</h3><pre>{i.data}</pre></section>" for i in v.items if i.visible)
-    return f"<!doctype html><html><body><main><h1>{v.title}</h1>{items}</main></body></html>"
+    # data 是 JSON dict，先用 str() 变成可读文本再转义；可见条目过滤行为保持不变。
+    items="".join(f"<section><h3>{escape(i.item_type,quote=True)}</h3><pre>{escape(str(i.data),quote=True)}</pre></section>" for i in v.items if i.visible)
+    return f"<!doctype html><html><body><main><h1>{escape(v.title,quote=True)}</h1>{items}</main></body></html>"
 @router.put("/resume-versions/{vid}/items", response_model=VersionOut)
 def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db)):
     """保存草稿条目：revision 不匹配返回 409，confirmed 版本保持 400 不可变。"""
