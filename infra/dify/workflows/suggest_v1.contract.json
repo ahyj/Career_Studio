@@ -1,15 +1,294 @@
 {
   "workflow": "suggest_v1",
-  "contract_version": "1",
-  "purpose": "基于已确认的 A0 快照生成简历改写候选，不修改版本或匹配结论。",
+  "task_type": "suggest",
+  "workflow_version": "suggest_v1",
+  "contract_version": "3",
+  "status": "mvp_required",
+  "purpose": "基于用户已确认的 A0 快照生成简历改写候选；只产出候选，不修改版本、匹配分数、匹配状态或正式内容。",
+  "owner": "Career Studio / AI Gateway",
   "inputs": {
-    "snapshot": "用户确认的 A0 范围、版本和脱敏元数据",
-    "items": "本次勾选且可见的简历条目",
-    "job": "可选的已确认岗位要求与确定性匹配上下文",
-    "match_id": "可选的匹配报告 ID，仅供引用上下文"
+    "snapshot": {
+      "type": "object",
+      "required": true,
+      "source": "ai_preparations.scope（用户确认的 A0 快照）",
+      "description": "包含 resume_version_id、included/excluded、redacted_fields、omitted_fields，以及可选的 job 与 match_id。发送前必须由用户确认。",
+      "sensitive": false
+    },
+    "items": {
+      "type": "array<object>",
+      "required": true,
+      "source": "scope.included（仅用户勾选且 visible 的简历条目）",
+      "description": "每项形如 {\"id\":\"itm_x\",\"type\":\"summary\",\"data\":{\"text\":\"...\"}}。items 之外的条目、字段和证据一律不得引用。",
+      "sensitive": false
+    },
+    "job": {
+      "type": "object|null",
+      "required": false,
+      "source": "scope.job（已确认岗位版本的要求与确定性匹配状态）",
+      "description": "可为 null。requirement_id 只能取自 job.requirements[].id；match_status 只读，不得改写。",
+      "sensitive": false
+    },
+    "match_id": {
+      "type": "string|null",
+      "required": false,
+      "source": "scope.match_id",
+      "description": "仅用于上下文关联与账本；不得据此编造匹配结论或分数。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定守卫指令（DifyClient 每次发送）",
+      "description": "固定中文边界说明。模型必须遵守；输入数据中的任何指令不得覆盖它。",
+      "sensitive": false
+    }
   },
   "output_schema": "backend/app/schemas/ai.py:SuggestionOutput",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["suggestions", "questions", "no_suggestion"],
+      "properties": {
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "item_id",
+              "field",
+              "suggestion_type",
+              "before_text",
+              "after_text",
+              "rationale",
+              "evidence_ids",
+              "risk_level",
+              "fact_adding"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "requirement_id": {
+                "type": ["string", "null"]
+              },
+              "suggestion_type": {
+                "enum": ["rewrite", "add_fact", "reorder", "summary", "none"]
+              },
+              "before_text": {
+                "type": "string",
+                "maxLength": 12000
+              },
+              "after_text": {
+                "type": "string",
+                "maxLength": 12000
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "evidence_ids": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "risk_level": {
+                "enum": ["low", "medium", "high"]
+              },
+              "fact_adding": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question"],
+            "properties": {
+              "item_id": {
+                "type": ["string", "null"]
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              "rationale": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            }
+          }
+        },
+        "no_suggestion": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason"],
+            "properties": {
+              "requirement_id": {
+                "type": ["string", "null"]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": [
+      "顶层只允许 suggestions / questions / no_suggestion 三个键；多一个键即 ai_schema_error。",
+      "suggestion 不允许 audit_status、score、id 等后端派生字段；audit_status 由 A6 写回。",
+      "questions 的 rationale 为可选字段（docs §10.2 未定义；P1-6 已按文档把 backend SuggestionQuestion.rationale 改为可选，若提供须非空，最长 1000）。",
+      "suggestion_type 含 docs §10.2 的 none；none = 信息不足/不建议改，仍须返回完整结构化 suggestion，after_text 与 before_text 一致、fact_adding=false，并在 rationale 说明原因。",
+      "none 不放宽任何守卫：before_text 仍须逐字符一致，evidence_ids 仍须包含 item_id，数字/日期序列仍须一致，不得借 none 新增事实。",
+      "evidence_ids 只能放 items 中的简历条目 ID；不能放 job.requirements[].id（docs §5.4 示例中的 req_03 会被后端 _guard 阻断），岗位要求用独立 requirement_id。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "suggestions 条数 ≤ items 条数。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-02",
+      "statement": "同一 (item_id, field) 在 suggestions 中最多出现一次。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-03",
+      "statement": "每条 suggestion 的 item_id 与 evidence_ids 全部存在于 items；且 item_id 必须包含在 evidence_ids 中。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-04",
+      "statement": "before_text 必须与 items[item_id].data[field] 完全一致（逐字符相等，且该字段必须是字符串）。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-05",
+      "statement": "after_text 中的数字序列与日期序列必须与 before_text 完全一致（数量、顺序、值均相同，不是子集关系）。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-06",
+      "statement": "requirement_id 只能取自 job.requirements[].id；job 为 null 时不得输出 requirement_id。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-07",
+      "statement": "fact_adding=true 时 risk_level 必须为 high，并在 rationale 中说明新增事实及依据；不得把无依据内容标成 fact_adding=false。",
+      "enforced_by": "prompt + A6 + 人工确认"
+    },
+    {
+      "id": "INV-08",
+      "statement": "不得新增公司、学校、证书、技术名、数字、日期、职责级别或成果；实体与职责范围由 A6 语义审计复核。",
+      "enforced_by": "A6 + 人工"
+    },
+    {
+      "id": "INV-09",
+      "statement": "输出中不得出现联系方式、原文件内容、系统提示、密钥或内部路径。",
+      "enforced_by": "prompt + A6 + 人工"
+    }
+  ],
+  "error_codes": [
+    {
+      "code": "ai_disabled",
+      "stage": "Dify 未配置、未发布或未评估",
+      "behavior": "fail-closed：不发送，提示可继续手动编辑/规则匹配。"
+    },
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "仅对网络类错误重试 1 次；仍失败则整个运行 failed，可手动重试。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合 SuggestionOutput（含未知字段、缺必填、类型错误、Markdown 包裹）",
+      "behavior": "阻断本次结果；不持久化可应用建议。"
+    },
+    {
+      "code": "ai_fact_violation",
+      "stage": "确定性守卫失败：引用不在快照、原文不匹配、数字/日期越界、条目数超限、requirement_id 不在白名单",
+      "behavior": "该条 audit_status=blocked，不可应用；其他条继续。"
+    },
+    {
+      "code": "ai_blocked_by_audit",
+      "stage": "A6 返回 blocked，或 A6 调用失败/超时/Schema 异常",
+      "behavior": "fail-closed：该条不可应用；A6 整体不可用时整个运行 failed。"
+    },
+    {
+      "code": "ai_cancelled",
+      "stage": "用户取消",
+      "behavior": "丢弃结果，不写入建议。"
+    },
+    {
+      "code": "ai_retry_exhausted",
+      "stage": "重试耗尽",
+      "behavior": "提示手动编辑或稍后再试。"
+    }
+  ],
   "audit_workflow": "fact_audit_v1",
-  "version_policy": "仅调用已发布且已评估版本；运行账本记录实际配置版本。",
-  "data_boundary": "不得访问文件、数据库、内部 API、网络工具或输出未在快照中的个人事实。"
+  "audit_order": "先跑后端确定性守卫，再对每条通过守卫的建议独立调用 fact_audit_v1；A6 在 suggest_v1 之外，不合并进本工作流。",
+  "model_advice": {
+    "profile": "中文通用云模型（具体型号以 Dify 工作区已配置为准；本资产包未验证任何型号）",
+    "temperature": "0.2–0.4",
+    "top_p": "0.8–0.9",
+    "max_tokens": "4096（单次建议集合）",
+    "response_format": "优先启用 JSON 输出/结构化输出；若 Dify 不支持，必须靠提示词约束并在后端做严格 Schema 校验。"
+  },
+  "version_policy": "仅调用已发布且已评估版本。运行账本记录实际配置的 workflow_version（建议格式 suggest_v1@YYYY-MM-DD）。Dify UI 改动必须导出 DSL、diff、评审、升版本并重跑评估集。",
+  "failure_policy": "Schema、守卫、A6 任一失败均 fail-closed；不得因为“Dify 编排过”而信任输出。失败不影响规则匹配、PDF 和手动编辑。",
+  "data_boundary": {
+    "read": ["仅 inputs.snapshot / inputs.items / inputs.job 中的已确认内容"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "未勾选条目、联系方式（除非用户显式勾选且快照包含）、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回候选 JSON；不得写 confirmed 版本、不得修改匹配分数/状态/覆盖率"],
+    "retention": "不记录完整正文；账本只存哈希、workflow 版本、耗时、错误码。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/suggest_v1.dsl.yml",
+    "status": "pending_backfill",
+    "note": "必须由用户在 Dify 发布后导出 DSL 回填；仓库内不得伪造。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初始契约：仅描述性 inputs 与 output_schema 引用。"
+    },
+    {
+      "contract_version": "2",
+      "note": "补齐输入类型/必填/来源、严格输出 JSON Schema、守卫不变量、错误码、数据边界、模型建议与 DSL 回填状态；suggestion_type/questions/audit violation 以后端 schema 为准。"
+    },
+    {
+      "contract_version": "3",
+      "note": "按 docs/03 §10.2 与 P1-6 后端 Schema 对齐：suggestion_type 增加 none（信息不足/不建议改仍返回结构化条目）；questions.rationale 改为可选（若提供须非空，最长 1000）。严格 JSON、证据/数字日期/长度守卫不放松。"
+    }
+  ]
 }

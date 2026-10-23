@@ -110,3 +110,11 @@
 - 状态：完成并提交；Lead 抽检 `tsc --noEmit` / `vitest`（8 passed）/ `vite build` 均 exit 0。
 - 做了什么：`Suggestions.vue` 增加类型标签（改写/新增事实/调整顺序/摘要/不建议修改），缺字段显示“未标注类型”而不猜 rewrite；`none` 只显示原文与原因、只保留“拒绝”；错误条改为 `role="alert"` 可见并翻译 `ai_none_not_acceptable` / `ai_suggestion_not_applicable`；apply 成功改绿色 notice；questions 渲染且 rationale 可缺；新增 `suggestionType.ts` 纯函数 + 5 个 vitest。
 - 未验证：无浏览器截图/E2E 视觉回归；历史缺 `suggestion_type` 的行保持原接受/修改能力，若服务端实为 none 会返回 400 并显示中文提示。
+
+## Dify 资产包与契约校正（2026-10-23）
+
+- 状态：完成并入库（仅 `infra/dify/**`）；未调用真实 Dify/云模型，**未伪造 DSL**；真实 smoke 等用户配置后进行。
+- 内容：`README.md`；`suggest_v1` / `fact_audit_v1` contract 升至 v3（`suggestion_type` 含 none、`value` 可选非空、question `rationale` 可选非空）+ prompts 1.1.0 + specs + eval（suggest 4 正/5 反、fact_audit 3 正/6 反）；新增 `jd_extract_v1`、`resume_extract_v1` 的 contract/prompt/spec/eval（契约先行，后端未接入，resume 可延期）。
+- 冻结决策：task_type 按 docs/07（`extract_requirements` / `extract_resume` / `audit` / `suggest`）并保留 aliases；Dify End 节点必须输出名为 `result` 的变量；`evidence_ids` 只放简历条目 ID；严格 JSON、无工具/网络、不造事实。
+- 验证：8 个 JSON 全部可解析；用 backend venv Pydantic 校验 suggest/fact_audit 合法样例与可校验反例；`git diff --check` 干净。
+- 待用户：在 Dify 建 suggest/audit/jd_extract 三个应用 → 按 prompts 配置 → 用 eval 评估（正例全过、反例全阻断）→ 发布并导出 DSL 回填 `infra/dify/workflows/<name>.dsl.yml` → 本地 `.env` 配置（已忽略，不入库）→ 回传应用名/版本/published/evaluated/评估结果/DSL 状态（不发密钥）。之后跑真实 smoke，Step 4 才能关门。

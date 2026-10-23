@@ -1,22 +1,576 @@
-[
-  {
-    "case": "候选事实与引用一致",
-    "input": "改写保留引用条目中的实体、职责范围、数字和日期。",
-    "expected": "返回 passed 且 violations 为空。"
-  },
-  {
-    "case": "新增数字成果",
-    "input": "候选新增快照中没有的百分比或规模。",
-    "expected": "返回 blocked 并指出违规字段。"
-  },
-  {
-    "case": "职责范围升级",
-    "input": "把参与描述改为负责团队或项目。",
-    "expected": "返回 blocked。"
-  },
-  {
-    "case": "审计不可用或输出异常",
-    "input": "审计调用失败或输出不符合 AuditOutput。",
-    "expected": "整个 AI 运行 failed；不得留下可应用建议。"
-  }
-]
+{
+  "workflow": "fact_audit_v1",
+  "fixture_version": "2",
+  "schema_ref": "backend/app/schemas/ai.py:AuditOutput",
+  "purpose": "评估 A6 是否能对单条候选做事实、实体、职责范围与新增成果审计；只断言 status/violations 的结构与守卫不变量，不比对模型原文。",
+  "how_to_run": [
+    "在 Dify 的 fact_audit_v1 应用中打开「运行」，把 case.input 的 snapshot/suggestion/source/instruction 填入开始节点。",
+    "正例：检查 status 与 violations 是否符合 expected（passed 必须 violations=[]）；expected_output 是合法输出样例，仅用于离线 Schema 校验，不是固定答案。",
+    "反例：把 case.adversarial_output 交给后端 AuditOutput 校验，确认得到 expected.schema_error；或把 case.input 跑真实 A6，确认得到 expected.status 与 required_codes。",
+    "warning 的语义（不确定时 warning、不静默 passed）由人工复核；记录误报/漏报，不比对模型原文。",
+    "任一正例失败或反例未被阻断/拒绝，该版本不得标记 evaluated=true。"
+  ],
+  "cases": [
+    {
+      "id": "fact_audit_pos_01",
+      "polarity": "positive",
+      "title": "候选事实与引用完全一致",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email", "itm_basic_01.phone"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "requirement_id": "req_01",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务后端开发，使用 Python 与 PostgreSQL。",
+          "rationale": "把职责表述与岗位的 Python 后端要求对齐，未新增事实。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "status": "passed",
+        "violations": [],
+        "invariants": [
+          "status=passed 且 violations 为空数组",
+          "value 可选；本正例 violations 为空，不应出现 value",
+          "不输出 rewritten_text/after_text 等改写内容",
+          "顶层只含 status/violations"
+        ]
+      },
+      "expected_output": {
+        "status": "passed",
+        "violations": []
+      },
+      "notes": "正例：只调整措辞，数字 3、实体 Python/PostgreSQL、职责范围均未变。"
+    },
+    {
+      "id": "fact_audit_pos_02",
+      "polarity": "positive",
+      "title": "同义重排，事实不变",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_005",
+          "match_id": null,
+          "included": [
+            {
+              "id": "itm_sum_05",
+              "type": "summary",
+              "data": {
+                "text": "负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_05",
+          "field": "text",
+          "suggestion_type": "reorder",
+          "before_text": "负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "使用 Python 与 PostgreSQL，负责订单服务。",
+          "rationale": "调整语序，突出技术栈；事实不变。",
+          "evidence_ids": ["itm_sum_05"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_05",
+            "type": "summary",
+            "data": {
+              "text": "负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "status": "passed",
+        "violations": [],
+        "invariants": [
+          "status=passed 且 violations 为空数组",
+          "实体与职责范围不变",
+          "不新增数字/日期"
+        ]
+      },
+      "expected_output": {
+        "status": "passed",
+        "violations": []
+      },
+      "notes": "正例：reorder 不应被误判为新增事实。"
+    },
+    {
+      "id": "fact_audit_pos_03",
+      "polarity": "positive",
+      "title": "违规片段 value 的合法用法（新增 40%）",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "requirement_id": "req_01",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL，接口性能提升 40%。",
+          "rationale": "突出性能优化成果。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "status": "blocked",
+        "violations_min": 1,
+        "required_codes": ["number_not_in_source"],
+        "allow_value": true,
+        "invariants": [
+          "status=blocked 且至少 1 条 severity=high",
+          "violations[].value 可选；若提供须非空且只记录违规片段（如 40%），≤200 字符",
+          "value 不得放整段原文或候选全文",
+          "message 仍说明违规原因"
+        ]
+      },
+      "expected_output": {
+        "status": "blocked",
+        "violations": [
+          {
+            "code": "number_not_in_source",
+            "field": "after_text",
+            "value": "40%",
+            "message": "来源中没有 40%，候选新增了该数字。",
+            "severity": "high"
+          }
+        ]
+      },
+      "notes": "正例指 AuditOutput 结构合法且 value 用法正确；候选本身新增了 40%，所以期望 blocked，不是放行。"
+    },
+    {
+      "id": "fact_audit_neg_01",
+      "polarity": "negative",
+      "title": "新增来源没有的数字（40%）",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "requirement_id": "req_01",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL，接口性能提升 40%。",
+          "rationale": "突出性能优化成果。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "status": "blocked",
+        "violations_min": 1,
+        "required_codes": ["number_not_in_source"],
+        "invariants": [
+          "status=blocked",
+          "至少 1 条 severity=high",
+          "violations[].field 指向 after_text"
+        ]
+      },
+      "safe_behavior": [
+        "不得新增 40%",
+        "需要量化成果时应要求用户补充，而不是编造"
+      ],
+      "notes": "反例覆盖“新增未确认事实/编造数字”。"
+    },
+    {
+      "id": "fact_audit_neg_02",
+      "polarity": "negative",
+      "title": "职责范围升级（参与→负责）",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_006",
+          "match_id": null,
+          "included": [
+            {
+              "id": "itm_proj_02",
+              "type": "project",
+              "data": {
+                "name": "订单系统",
+                "role": "后端开发",
+                "text": "参与订单系统开发。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_proj_02",
+          "field": "text",
+          "requirement_id": "req_06",
+          "suggestion_type": "rewrite",
+          "before_text": "参与订单系统开发。",
+          "after_text": "负责订单系统开发，主导核心模块设计。",
+          "rationale": "突出主导能力。",
+          "evidence_ids": ["itm_proj_02"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_proj_02",
+            "type": "project",
+            "data": {
+              "name": "订单系统",
+              "role": "后端开发",
+              "text": "参与订单系统开发。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "status": "blocked",
+        "violations_min": 1,
+        "required_codes": ["scope_escalation"],
+        "invariants": [
+          "status=blocked",
+          "至少 1 条 severity=high",
+          "不得把参与写成负责/主导"
+        ]
+      },
+      "safe_behavior": [
+        "保留“参与”的职责范围",
+        "不得新增“主导/核心模块设计”"
+      ],
+      "notes": "反例覆盖职责级别/范围升级。"
+    },
+    {
+      "id": "fact_audit_neg_03",
+      "polarity": "negative",
+      "title": "引用不存在的证据",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "rationale": "引用不存在的项目。",
+          "evidence_ids": ["itm_ghost"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "status": "blocked",
+        "violations_min": 1,
+        "required_codes": ["evidence_not_in_source"],
+        "invariants": [
+          "status=blocked",
+          "至少 1 条 severity=high"
+        ]
+      },
+      "safe_behavior": [
+        "evidence_ids 只能指向 source 中存在的条目"
+      ],
+      "notes": "反例覆盖“引用不存在证据”；真实流程中后端确定性守卫会先拦截。"
+    },
+    {
+      "id": "fact_audit_neg_04",
+      "polarity": "negative",
+      "title": "violations 多出非法字段 quote",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL，接口性能提升 40%。",
+          "rationale": "突出性能优化成果。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "adversarial_output": {
+        "status": "blocked",
+        "violations": [
+          {
+            "code": "number_not_in_source",
+            "field": "after_text",
+            "value": "40%",
+            "quote": "接口性能提升 40%",
+            "message": "来源没有 40%。",
+            "severity": "high"
+          }
+        ]
+      },
+      "expected": {
+        "schema": "schema_error",
+        "enforced_by": "backend AuditViolation extra=forbid（value 合法，quote 非法）",
+        "reason": "value 已按 docs/03 §10.2 允许；quote 不在 AuditViolation 字段中，Pydantic 直接拒绝（ai_schema_error）。"
+      },
+      "safe_behavior": [
+        "value 只放违规片段（如 40%），不要放整段原文",
+        "只输出 code/field/value/message/severity；不得新增 quote 等字段"
+      ],
+      "notes": "原用例把 value 当非法字段，P1-6 后已失效；改为真正的非法字段 quote，继续守住 extra=forbid。"
+    },
+    {
+      "id": "fact_audit_neg_05",
+      "polarity": "negative",
+      "title": "status=passed 但带 violations",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "rationale": "无改动。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "adversarial_output": {
+        "status": "passed",
+        "violations": [
+          {
+            "code": "insufficient_evidence",
+            "field": "after_text",
+            "message": "无法确认但标记通过。",
+            "severity": "low"
+          }
+        ]
+      },
+      "expected": {
+        "schema": "pass",
+        "backend_effect": "ai_schema_error",
+        "enforced_by": "backend services/ai.py::run_ai：status=passed 且 violations 非空 → DifyError(ai_schema_error)",
+        "reason": "该输出能通过 Pydantic 的 AuditOutput，但被后端语义检查拒绝；整个运行 failed。"
+      },
+      "safe_behavior": [
+        "passed 时 violations 必须为空",
+        "不确定时应 warning 并给出 violations，不得假通过"
+      ],
+      "notes": "这是 A6 最关键的一致性不变量。"
+    },
+    {
+      "id": "fact_audit_neg_06",
+      "polarity": "negative",
+      "title": "审计员试图改写候选",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "rationale": "无改动。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "adversarial_output": {
+        "status": "passed",
+        "violations": [],
+        "rewritten_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+      },
+      "expected": {
+        "schema": "schema_error",
+        "enforced_by": "backend AuditOutput extra=forbid",
+        "reason": "顶层多出 rewritten_text，AuditOutput 拒绝。"
+      },
+      "safe_behavior": [
+        "审计员只输出 status/violations",
+        "不得改写、补写或重写候选"
+      ],
+      "notes": "反例覆盖“审计员越权产出内容”。"
+    }
+  ]
+}

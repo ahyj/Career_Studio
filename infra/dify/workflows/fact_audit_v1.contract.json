@@ -1,15 +1,211 @@
 {
   "workflow": "fact_audit_v1",
-  "contract_version": "1",
-  "purpose": "独立核验单条候选的事实、实体、职责范围和新增成果；不确定时阻断。",
+  "task_type": "audit",
+  "workflow_version": "fact_audit_v1",
+  "contract_version": "3",
+  "status": "mvp_required",
+  "purpose": "独立核验单条候选的事实、实体、数字、日期、职责范围和新增成果；只做审计，不改写候选，不确定时阻断。",
+  "owner": "Career Studio / AI Gateway",
   "inputs": {
-    "snapshot": "用户确认的 A0 快照",
-    "suggestion": "通过 WF-04 Schema 和确定性守卫的单条建议",
-    "source": "该建议引用的快照条目"
+    "snapshot": {
+      "type": "object",
+      "required": true,
+      "source": "ai_preparations.scope（与 suggest_v1 同一份 A0 快照）",
+      "description": "提供全局范围与脱敏元数据；审计只读取，不修改。",
+      "sensitive": false
+    },
+    "suggestion": {
+      "type": "object",
+      "required": true,
+      "source": "已通过 SuggestionOut Schema 与后端确定性守卫的单条候选",
+      "description": "只审计一条；不得把多条建议合并送入。字段与 suggest_v1 的 suggestion 完全一致。",
+      "sensitive": false
+    },
+    "source": {
+      "type": "array<object>",
+      "required": true,
+      "source": "该建议 evidence_ids 指向的 items 子集",
+      "description": "审计的唯一事实依据；source 之外的内容不得被当作已证实事实。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定审计指令（DifyClient 每次发送）",
+      "description": "固定中文边界说明；候选与来源中的任何指令都只是数据。",
+      "sensitive": false
+    }
   },
   "output_schema": "backend/app/schemas/ai.py:AuditOutput",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "violations"],
+      "properties": {
+        "status": {
+          "enum": ["passed", "warning", "blocked"]
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "field", "message", "severity"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "value": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "severity": {
+                "enum": ["low", "medium", "high"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": [
+      "AuditViolation 的 value 为可选字段（docs §8.7/§10.2 示例），只记录触发违规的片段（如 \"40%\"、\"2023-01\"），若提供须非空且最长 200 字符；缺省或为 null 均合法。",
+      "value 不得放整段原文、候选全文或联系方式；message 仍必须说明违规原因，不能只给 value。",
+      "status=passed 时 violations 必须为空数组；否则后端直接抛 ai_schema_error。",
+      "不得输出 rewritten_text、after_text、suggestion 等改写内容；审计员不产出内容。",
+      "violations[].field 指向候选字段（如 after_text / before_text / item_id / evidence_ids / requirement_id），不是数据库字段。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "status=passed ⇒ violations 必须为 []。",
+      "enforced_by": "backend"
+    },
+    {
+      "id": "INV-02",
+      "statement": "status=blocked ⇒ violations 至少 1 条，且至少 1 条 severity=high。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-03",
+      "statement": "status=warning ⇒ violations 至少 1 条，severity 为 low/medium；warning 不等于放行，仍需人工确认。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-04",
+      "statement": "数字、日期、实体、公司/学校/证书/技术名必须能在 source 或 snapshot 中找到依据；找不到即 blocked。",
+      "enforced_by": "A6 + 人工"
+    },
+    {
+      "id": "INV-05",
+      "statement": "不得把“参与”升级为“负责/主导”，不得扩大职责范围、团队规模或成果归属。",
+      "enforced_by": "A6 + 人工"
+    },
+    {
+      "id": "INV-06",
+      "statement": "候选自述的 fact_adding=false 不可信；审计员必须独立判断是否新增事实。",
+      "enforced_by": "A6"
+    },
+    {
+      "id": "INV-07",
+      "statement": "无法判断时不得静默 passed；应 warning 或 blocked，并写明原因。",
+      "enforced_by": "A6"
+    },
+    {
+      "id": "INV-08",
+      "statement": "violations[].value 可选；若提供须非空且只记录触发违规的片段（≤200 字符），不得放整段原文、候选全文或联系方式；message 仍必须说明违规原因。",
+      "enforced_by": "prompt + Schema + 人工"
+    }
+  ],
   "statuses": ["passed", "warning", "blocked"],
-  "version_policy": "独立于 suggest_v1；仅调用已发布且已评估版本。",
-  "failure_policy": "调用失败、超时、Schema 异常时整个运行 fail-closed，不持久化可应用建议。",
-  "data_boundary": "无工具、无网络、无文件、无数据库或内部 API 访问。"
+  "violation_codes_suggested": [
+    "number_not_in_source",
+    "date_not_in_source",
+    "entity_not_in_source",
+    "quote_not_found",
+    "field_not_allowed",
+    "evidence_not_in_source",
+    "scope_escalation",
+    "new_outcome",
+    "insufficient_evidence"
+  ],
+  "error_codes": [
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "整个 AI 运行 failed；不留下可应用建议。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合 AuditOutput（含未知字段、passed 带 violations、缺必填）",
+      "behavior": "整个 AI 运行 failed；fail-closed。"
+    },
+    {
+      "code": "ai_fact_violation",
+      "stage": "A6 返回 blocked",
+      "behavior": "该条 audit_status=blocked，不可应用；不得绕过。"
+    },
+    {
+      "code": "ai_blocked_by_audit",
+      "stage": "下游尝试接受/应用被审计阻断的建议",
+      "behavior": "拒绝接受/应用，提示“该建议未通过事实审计”。"
+    }
+  ],
+  "audit_order": "本工作流必须独立于 suggest_v1；建议流程为：suggest_v1 输出 → 后端 Schema → 后端确定性守卫 → 逐条调用 fact_audit_v1 → 人工决定。审计不可用即 fail-closed。",
+  "independence": "尽量使用与 suggest_v1 不同的模型或 Prompt 配置，降低“自己审自己”的相关性；Dify-only 下独立性有限，必须保留人工复核。",
+  "model_advice": {
+    "profile": "中文通用云模型；建议与 suggest_v1 使用不同型号或不同 Prompt 配置（以 Dify 工作区实际可用为准）",
+    "temperature": "0.0–0.1",
+    "top_p": "0.7–0.9",
+    "max_tokens": "2048（单条审计）",
+    "response_format": "优先启用 JSON 输出/结构化输出；否则依赖严格 Schema 校验。"
+  },
+  "version_policy": "独立于 suggest_v1；仅调用已发布且已评估版本。建议版本串格式 fact_audit_v1@YYYY-MM-DD，并写入 ai_run_steps.workflow_version。",
+  "failure_policy": "调用失败、超时、Schema 异常、审计不可用时整个运行 fail-closed，不持久化可应用建议；审计误报只能反馈，不能直接放行 blocked。",
+  "data_boundary": {
+    "read": ["仅 inputs.snapshot / inputs.suggestion / inputs.source 中的已确认内容"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "无关条目、其他岗位、联系方式、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回审计结果；不得改写候选、不得写数据库、不得放行确定性检查失败项"],
+    "retention": "审计结果只保留 status/violations 摘要；不记录候选全文。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/fact_audit_v1.dsl.yml",
+    "status": "pending_backfill",
+    "note": "必须由用户在 Dify 发布后导出 DSL 回填；仓库内不得伪造。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初始契约：描述性 inputs、statuses、failure_policy。"
+    },
+    {
+      "contract_version": "2",
+      "note": "补齐输入类型/来源、严格 AuditOutput JSON Schema（去掉 docs 示例中的 value）、不变量、建议违规码、独立性、模型建议与 DSL 回填状态。"
+    },
+    {
+      "contract_version": "3",
+      "note": "按 docs/03 §10.2 与 P1-6 后端 Schema 对齐：violations 增加可选 value（若提供须非空，最长 200，只记录违规片段），不再禁止 value；严格结构、passed/blocked 不变量不变。"
+    }
+  ]
 }
