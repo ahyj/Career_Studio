@@ -20,6 +20,7 @@ from app.services.matching import create_match, get_match, list_jobs, list_match
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
+from app.services.jd_extract import extract_requirements as extract_jd_requirements
 from app.services.render import render_preview
 from app.services.overview import meta as app_meta, overview as app_overview
 router=APIRouter(); owner=settings.owner_id
@@ -287,6 +288,22 @@ def confirm_job(vid: str, session: Session = Depends(db)):
     version.status = "confirmed"; version.confirmed_at = now(); session.commit()
     return {"id": version.id, "status": version.status}
 
+@router.post("/job-versions/{vid}/extract-requirements")
+def extract_requirements_route(vid: str, session: Session = Depends(db)):
+    """WF-02：AI 抽取要求候选；不落库，用户审核后走现有保存接口。"""
+    try:
+        output, workflow_version = extract_jd_requirements(session, owner, vid)
+    except ValueError as exc:
+        err(str(exc))
+    except Exception as exc:  # DifyError 的 code 用于前端提示，不返回模型正文
+        err(getattr(exc, "code", "ai_provider_error"))
+    return {
+        "requirements": [item.model_dump() for item in output.requirements],
+        "ambiguities": output.ambiguities,
+        "warnings": output.warnings,
+        "workflow_version": workflow_version,
+    }
+
 @router.post("/matches")
 def match(payload: MatchCreate, session: Session = Depends(db)):
     """创建新报告；相同输入的历史报告保持不变。"""
@@ -332,12 +349,17 @@ def serialize_ai_run(session, run):
         "provider": run.provider,
         "deployment": settings.dify_deployment,
         "workflow_version": run.workflow_version,
+        "model": run.model,
+        "prompt_set_version": run.prompt_set_version,
+        "input_hash": run.input_hash,
+        "tokens": run.tokens,
+        "engine_run_id": run.engine_run_id,
         "duration_ms": run.duration_ms,
         "error_code": run.error_code,
         "questions": run.questions,
         "no_suggestion": run.no_suggestion,
         "steps": [{"step_no": step.step_no, "step": step.step, "workflow_version": step.workflow_version, "status": step.status, "duration_ms": step.duration_ms, "error_code": step.error_code} for step in steps],
-        "suggestions": [{"id": s.id, "item_id": s.item_id, "field": s.field, "suggestion_type": s.suggestion_type, "before": s.before_text, "after": s.after_text, "rationale": s.rationale, "evidence_ids": s.evidence_ids, "risk": s.risk, "fact_adding": s.fact_adding, "audit_status": s.audit_status, "audit_report": s.audit_report, "decision": s.decision, "edited_text": s.edited_text, "fact_confirmed": s.fact_confirmed, "applied_version_id": s.applied_version_id} for s in suggestions],
+        "suggestions": [{"id": s.id, "item_id": s.item_id, "field": s.field, "suggestion_type": s.suggestion_type, "before": s.before_text, "after": s.after_text, "rationale": s.rationale, "evidence_ids": s.evidence_ids, "risk": s.risk, "fact_adding": s.fact_adding, "audit_status": s.audit_status, "audit_report": s.audit_report, "decision": s.decision, "decided_at": s.decided_at, "edited_text": s.edited_text, "fact_confirmed": s.fact_confirmed, "applied_version_id": s.applied_version_id} for s in suggestions],
     }
 
 @router.get("/ai/runs/{run_id}")

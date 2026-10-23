@@ -8,7 +8,7 @@ type Preparation = { id: string; scope: { included: Item[]; excluded: string[]; 
 // suggestion_type 对旧运行记录可能缺失，因此按可选处理，展示时由 suggestionTypeLabel 兜底。
 type Suggestion = { id: string; item_id: string; field: string; suggestion_type?: SuggestionType; before: string; after: string; rationale: string; evidence_ids: string[]; risk: string; fact_adding: boolean; audit_status: string; audit_report: { violations?: Array<{ message: string }> }; decision?: string; edited_text?: string | null; applied_version_id?: string }
 // questions.rationale 在 P1-6 后变为可选；有则渲染，无则省略。
-type Run = { id: string; status: string; provider: string; deployment: string; workflow_version: string; duration_ms: number | null; error_code: string | null; questions: Array<{ question: string; rationale?: string | null }>; no_suggestion: Array<{ reason: string }>; steps: Array<{ step: string; status: string; duration_ms: number | null; error_code: string | null }>; suggestions: Suggestion[] }
+type Run = { id: string; status: string; provider: string; deployment: string; workflow_version: string; model?: string | null; prompt_set_version?: string | null; input_hash?: string | null; tokens?: number | null; engine_run_id?: string | null; duration_ms: number | null; error_code: string | null; questions: Array<{ question: string; rationale?: string | null }>; no_suggestion: Array<{ reason: string }>; steps: Array<{ step: string; status: string; duration_ms: number | null; error_code: string | null }>; suggestions: Suggestion[] }
 type Resume = { id: string; title: string; versions: Array<{ id: string; number: number; status: string; items: Array<{ id: string; item_type: string; data: Record<string, unknown>; visible: boolean }> }> }
 
 const state = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
@@ -126,7 +126,7 @@ onMounted(load)
       </section>
       <section v-if="run" class="panel run-panel">
         <div class="section-heading"><div><p class="eyebrow">{{ run.workflow_version }}</p><h3>运行账本</h3></div><span class="status" :class="run.status">{{ run.status }}</span></div>
-        <div class="metrics"><span>服务：{{ run.deployment }}</span><span>Provider：{{ run.provider }}</span><span>耗时：{{ run.duration_ms ?? '—' }} ms</span><span>步骤：{{ run.steps.length }}</span><span>建议：{{ run.suggestions.length }}</span><span>阻断：{{ run.suggestions.filter((item) => item.audit_status === 'blocked').length }}</span></div>
+        <div class="metrics"><span>服务：{{ run.deployment }}</span><span>Provider：{{ run.provider }}</span><span v-if="run.model">模型：{{ run.model }}</span><span v-if="run.tokens !== null && run.tokens !== undefined">Token：{{ run.tokens }}</span><span>耗时：{{ run.duration_ms ?? '—' }} ms</span><span>步骤：{{ run.steps.length }}</span><span>建议：{{ run.suggestions.length }}</span><span>阻断：{{ run.suggestions.filter((item) => item.audit_status === 'blocked').length }}</span></div>
         <div class="steps"><span v-for="step in run.steps" :key="`${step.step}-${step.status}`">{{ step.step }} · {{ step.status }}</span></div>
         <div v-if="run.questions?.length" class="questions">
           <strong>待补充问题</strong>

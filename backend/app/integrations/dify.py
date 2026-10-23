@@ -15,12 +15,35 @@ class DifyError(Exception):
         super().__init__(code)
 
 
+def decode_result(value):
+    """把 workflow 的 result 文本解析成 JSON。
+
+    DeepSeek 在 Dify 里可能先输出 `<think>...</think>` 推理块或 Markdown fenced
+    code，再给 JSON；这里只剥离外层包装，JSON 本身仍由 Pydantic 严格校验。
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[-1].strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return json.loads(text)
+
+
 class DifyClient:
     """通过已发布 Workflow 执行同步阻塞调用；上层必须放入 Worker。"""
 
     def __init__(self, base_url=None, timeout=None):
         self.base_url = (base_url or settings.dify_base_url).rstrip("/")
         self.timeout = timeout or settings.dify_timeout_seconds
+        # 最近一次调用的账本元数据；run_ai 会累加 token/记录 Dify 运行 ID。
+        self.last_meta: dict = {}
 
     @staticmethod
     def _adapt_inputs(workflow: str, inputs: dict) -> dict:
@@ -67,9 +90,14 @@ class DifyClient:
                     raise DifyError()
                 outputs = result["data"]["outputs"]
                 value = outputs.get("result", outputs.get("text", outputs))
-                if isinstance(value, str):
-                    value = json.loads(value)
-                return value
+                data = result.get("data", {})
+                self.last_meta = {
+                    # Dify 响应不保证返回具体模型名；用 provider 级 fallback，避免账本为空。
+                    "model": data.get("model") or "dify",
+                    "tokens": int(data.get("total_tokens") or 0),
+                    "engine_run_id": data.get("workflow_run_id") or data.get("id") or "",
+                }
+                return decode_result(value)
             except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, KeyError, TypeError, DifyError) as exc:
                 if attempt == 0 and isinstance(exc, (URLError, TimeoutError)):
                     time.sleep(0.2)
@@ -88,8 +116,10 @@ class MockDifyClient:
 
     def __init__(self, none_first_item=False):
         self.none_first_item = none_first_item
+        self.last_meta = {"model": "mock", "tokens": 0, "engine_run_id": "mock-run"}
 
     def run(self, workflow, inputs):
+        self.last_meta = {"model": "mock", "tokens": 0, "engine_run_id": f"mock-{workflow}"}
         if workflow == "suggest_v1":
             suggestions = []
             for item in inputs["items"]:
@@ -101,6 +131,24 @@ class MockDifyClient:
             return {"suggestions": suggestions, "questions": [], "no_suggestion": []}
         if workflow == "fact_audit_v1":
             return {"status": "passed", "violations": []}
+        if workflow == "jd_extract_v1":
+            jd_text = inputs.get("jd_text", "")
+            source = "Python" if "Python" in jd_text else (jd_text[:20] or "JD")
+            return {
+                "requirements": [
+                    {
+                        "category": "skill",
+                        "text": "Python",
+                        "weight": 3,
+                        "required": True,
+                        "source_quote": source,
+                        "confidence": "medium",
+                        "needs_review": True,
+                    }
+                ],
+                "ambiguities": [],
+                "warnings": ["Mock 提取结果，仅用于流程测试"],
+            }
         raise DifyError("ai_workflow_unavailable")
 
 

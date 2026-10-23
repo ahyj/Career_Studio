@@ -1,5 +1,5 @@
-"""Dify 传输层适配测试：数组/字符串到 Start json_object 的包装。"""
-from app.integrations.dify import DifyClient
+"""Dify 传输层适配测试：数组/字符串到 Start json_object 的包装，以及 reason 输出解析。"""
+from app.integrations.dify import DifyClient, decode_result
 
 
 def test_suggest_items_are_wrapped_for_json_object_start():
@@ -30,3 +30,9 @@ def test_audit_source_and_instruction_are_wrapped_for_json_object_start():
 def test_jd_extract_inputs_are_not_rewritten():
     inputs = {"jd_text": "Python", "job_version_id": "j1", "schema_version": "v1", "instruction": "抽取"}
     assert DifyClient._adapt_inputs("jd_extract_v1", inputs) == inputs
+
+
+def test_decode_result_strips_reasoning_and_code_fence():
+    raw = '<think>内部推理</think>\n```json\n{"requirements": [], "ambiguities": [], "warnings": []}\n```'
+    assert decode_result(raw) == {"requirements": [], "ambiguities": [], "warnings": []}
+    assert decode_result('{"status":"passed","violations":[]}') == {"status": "passed", "violations": []}

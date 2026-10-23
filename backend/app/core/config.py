@@ -11,6 +11,15 @@ for _candidate in (_BACKEND_DIR / ".env", _REPO_ROOT / ".env"):
     if _candidate.is_file():
         load_dotenv(_candidate, override=False)
 
+def _env(*names: str) -> str:
+    """按顺序取第一个非空环境变量；用于兼容用户已有的变量命名。"""
+    for name in names:
+        value = os.getenv(name, "")
+        if value:
+            return value
+    return ""
+
+
 class Settings:
     database_url = os.getenv("DATABASE_URL", "sqlite:///./career_studio.db")
     storage_dir = Path(os.getenv("STORAGE_DIR", "./storage"))
@@ -28,9 +37,10 @@ class Settings:
     dify_audit_published = os.getenv("DIFY_AUDIT_PUBLISHED", "false").lower() == "true"
     dify_audit_evaluated = os.getenv("DIFY_AUDIT_EVALUATED", "false").lower() == "true"
     # WF-02 尚未接入后端；先保留配置，接入时复用同一套 DifyClient 逻辑。
-    dify_jd_extract_api_key = os.getenv("DIFY_JD_EXTRACT_API_KEY", "")
-    dify_jd_extract_version = os.getenv("DIFY_JD_EXTRACT_VERSION", "")
-    dify_jd_extract_published = os.getenv("DIFY_JD_EXTRACT_PUBLISHED", "false").lower() == "true"
-    dify_jd_extract_evaluated = os.getenv("DIFY_JD_EXTRACT_EVALUATED", "false").lower() == "true"
+    # 兼容两种命名：DIFY_JD_EXTRACT_*（文档）与 DIFY_EXTRACT_*（用户现有 .env）。
+    dify_jd_extract_api_key = _env("DIFY_JD_EXTRACT_API_KEY", "DIFY_EXTRACT_API_KEY")
+    dify_jd_extract_version = _env("DIFY_JD_EXTRACT_VERSION", "DIFY_EXTRACT_VERSION")
+    dify_jd_extract_published = _env("DIFY_JD_EXTRACT_PUBLISHED", "DIFY_EXTRACT_PUBLISHED").lower() == "true"
+    dify_jd_extract_evaluated = _env("DIFY_JD_EXTRACT_EVALUATED", "DIFY_EXTRACT_EVALUATED").lower() == "true"
 
 settings = Settings()

@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router'
  * 服务器保存版本与报告；页面只保存当前选择和交互状态。
  */
 type State = 'loading' | 'empty' | 'error' | 'success'
-type Requirement = { id?: string; category: string; text: string; weight: number; required: boolean; source_quote?: string | null; source?: string; position: number }
+type Requirement = { id?: string; category: string; text: string; weight: number; required: boolean; source_quote?: string | null; source?: string; position: number; confidence?: string; needs_review?: boolean }
 type JobVersion = { id: string; number: number; status: string; title: string; jd_text: string; requirements: Requirement[] }
 type Job = { id: string; title: string; versions: JobVersion[] }
 type ResumeVersion = { id: string; number: number; status: string; title: string }
@@ -31,6 +31,8 @@ const report = ref<MatchReport | null>(null)
 const history = ref<MatchReport[]>([])
 const saving = ref(false)
 const running = ref(false)
+const extracting = ref(false)
+const aiNotice = ref('')
 
 const selectedJobVersion = computed(() => jobs.value.flatMap((job) => job.versions).find((version) => version.id === selectedJobVersionId.value))
 const selectedResumeVersion = computed(() => resumes.value.flatMap((resume) => resume.versions).find((version) => version.id === selectedResumeVersionId.value))
@@ -128,6 +130,38 @@ function removeRequirement(index: number) {
   requirements.value.splice(index, 1)
 }
 
+/** WF-02：只把 AI 候选追加到草稿供人工审核，不自动保存/确认。 */
+async function extractRequirements() {
+  if (!selectedJobVersion.value || !canEdit.value || extracting.value) return
+  // 服务端抽取出自已保存的 JD；本地有未保存修改时先要求保存，避免抽到旧文本。
+  if (jdText.value !== selectedJobVersion.value.jd_text) {
+    error.value = 'JD 有未保存修改，请先点“保存草稿”再 AI 提取'
+    return
+  }
+  extracting.value = true
+  error.value = ''
+  aiNotice.value = ''
+  try {
+    const response = await fetch(`/api/job-versions/${selectedJobVersion.value.id}/extract-requirements`, { method: 'POST' })
+    if (!response.ok) throw new Error(await messageFrom(response, 'AI 提取失败'))
+    const data = await response.json()
+    const existing = new Set(requirements.value.map((item) => item.text.trim()))
+    let added = 0
+    for (const candidate of data.requirements) {
+      if (existing.has(candidate.text.trim())) continue
+      requirements.value.push({ ...candidate, source: 'ai', position: requirements.value.length })
+      existing.add(candidate.text.trim())
+      added += 1
+    }
+    const extras = [...(data.warnings || []), ...(data.ambiguities || [])]
+    aiNotice.value = `AI 提取 ${data.requirements.length} 条，新增 ${added} 条；请逐条审核/编辑后保存草稿。${extras.length ? ` ${extras.join('；')}` : ''}`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'AI 提取失败'
+  } finally {
+    extracting.value = false
+  }
+}
+
 async function runMatch() {
   if (!canMatch.value || !selectedResumeVersion.value || !selectedJobVersion.value) return
   running.value = true
@@ -188,13 +222,15 @@ onMounted(load)
           <div class="section-heading"><div><p class="eyebrow">岗位版本 V{{ selectedJobVersion.number }}</p><h3>{{ selectedJobVersion.status === 'confirmed' ? '已确认岗位' : '编辑岗位要求' }}</h3></div><span class="status" :class="selectedJobVersion.status">{{ selectedJobVersion.status === 'confirmed' ? '已确认' : '草稿' }}</span></div>
           <label>岗位名称<input v-model="title" :disabled="!canEdit" /></label>
           <label>JD 原文<textarea v-model="jdText" rows="4" :disabled="!canEdit" /></label>
-          <div class="requirements-heading"><h4>结构化要求</h4><button class="text-button" :disabled="!canEdit" @click="addRequirement">添加要求</button></div>
+          <div class="requirements-heading"><h4>结构化要求</h4><div class="requirement-actions"><button class="text-button" :disabled="!canEdit || extracting || !jdText.trim()" @click="extractRequirements">{{ extracting ? '提取中…' : 'AI 提取要求' }}</button><button class="text-button" :disabled="!canEdit" @click="addRequirement">添加要求</button></div></div>
+          <p v-if="aiNotice" class="ai-notice" role="status">{{ aiNotice }}</p>
           <div v-if="!requirements.length" class="subtle">暂无要求。至少添加一条后才能确认岗位。</div>
           <div v-for="(requirement, index) in requirements" :key="requirement.id || index" class="requirement-row">
             <input v-model="requirement.text" :disabled="!canEdit" aria-label="要求文本" placeholder="例如：熟悉 Python" />
             <select v-model="requirement.category" :disabled="!canEdit" aria-label="要求分类"><option value="skill">技能</option><option value="experience">经验</option><option value="education">学历</option><option value="language">语言</option><option value="other">其他</option></select>
             <input v-model.number="requirement.weight" type="number" min="1" max="5" :disabled="!canEdit" aria-label="要求权重" />
             <label class="required"><input v-model="requirement.required" type="checkbox" :disabled="!canEdit" />硬性</label>
+            <span v-if="requirement.needs_review" class="review-flag" title="AI 认为该条需要人工确认">需复核</span>
             <button class="icon-button" :disabled="!canEdit" aria-label="删除要求" @click="removeRequirement(index)">删除</button>
           </div>
           <p v-if="requirements.some((item) => item.source_quote)" class="subtle">每条要求保留 JD 原文引用，便于回看来源。</p>
@@ -226,4 +262,5 @@ onMounted(load)
 
 <style scoped>
 .page{max-width:1240px;margin:0 auto}.page-header,.section-heading,.requirements-heading,.actions,.list-heading,.item-heading,.metrics{display:flex;align-items:center;justify-content:space-between;gap:16px}.page-header{margin-bottom:28px}.eyebrow{margin:0 0 6px;color:#28664f;font-size:11px;letter-spacing:.12em}.page h2{margin:0;font-size:30px}.intro{margin:8px 0 0;color:#6b7c71}.workspace{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px;align-items:start}.jobs-list,.panel,.empty{background:#fff;border:1px solid #d8e0da;border-radius:8px}.jobs-list{padding:12px}.list-heading{padding:8px 10px;color:#607168;font-size:12px}.job-entry{display:grid;gap:4px;width:100%;padding:12px 10px;text-align:left;background:transparent;border:0;border-left:3px solid transparent;color:#26332d;cursor:pointer}.job-entry.active{border-left-color:#28664f;background:#eef6f0}.job-entry small{color:#75847b}.content{display:grid;gap:16px;min-width:0}.panel{padding:24px}.editor label,.match-panel label{display:grid;gap:7px;margin-top:16px;color:#52645a;font-size:13px}.editor input,.editor textarea,.editor select,.match-panel select{width:100%;padding:10px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;color:#26332d;font:inherit}.editor input:disabled,.editor textarea:disabled,.editor select:disabled{background:#f2f5f2;color:#87958c}.editor h3,.match-panel h3,.report h3,.history h3{margin:0}.requirements-heading{margin-top:24px}.requirements-heading h4{margin:0}.text-button{border:0;background:transparent;color:#28664f;cursor:pointer}.requirement-row{display:grid;grid-template-columns:minmax(0,1fr) 120px 72px 64px 44px;align-items:center;gap:8px;margin-top:8px}.required{display:flex!important;align-items:center;gap:4px!important;margin:0!important;white-space:nowrap}.required input{width:auto}.icon-button{padding:8px 4px;border:0;background:transparent;color:#b6433f;cursor:pointer}.actions{justify-content:flex-end;margin-top:20px}button{padding:9px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;color:#26332d;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}.primary{border-color:#28664f;background:#28664f;color:#fff}.notice,.empty{padding:24px}.notice{background:#fff;border:1px solid #d8e0da;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice button{margin-left:8px}.empty{text-align:center}.empty h3{margin-top:0}.status{padding:4px 8px;border-radius:4px;background:#edf1ee;color:#52645a;font-size:12px}.status.confirmed{background:#e4f2e8;color:#28664f}.status.draft{background:#fff5d9;color:#7d5c00}.status.running{background:#e8effa;color:#315e9a}.subtle{color:#75847b;font-size:13px}.score{color:#28664f;font-size:32px}.score small{font-size:14px;color:#75847b}.metrics{justify-content:flex-start;flex-wrap:wrap;margin:18px 0;padding:12px;background:#f4f7f3;color:#52645a;font-size:13px}.match-item{margin-top:10px;padding:14px;border-left:4px solid #bdc9c0;background:#f8faf8}.match-item.matched{border-left-color:#28664f}.match-item.partial{border-left-color:#d2a72c}.match-item.unknown{border-left-color:#82928a}.match-item.missing_evidence{border-left-color:#b6433f}.item-heading span{font-size:12px;color:#607168}.match-item p{margin:8px 0;color:#52645a}.match-item summary{color:#28664f;cursor:pointer}.evidence{display:grid;width:100%;margin-top:8px;text-align:left;background:#fff}.evidence span{color:#75847b;font-size:12px;white-space:normal}.history-row{display:grid;grid-template-columns:90px 1fr 100px;width:100%;margin-top:8px;text-align:left;background:#f8faf8}.history-row span:nth-child(1){color:#28664f;font-weight:600}@media(max-width:900px){.workspace{grid-template-columns:1fr}.jobs-list{display:flex;gap:4px;overflow:auto}.list-heading{display:none}.job-entry{min-width:160px}.requirement-row{grid-template-columns:1fr 100px 60px 60px 44px}}@media(max-width:560px){.page h2{font-size:25px}.page-header{align-items:flex-start}.panel{padding:16px}.requirement-row{grid-template-columns:1fr 1fr}.requirement-row input:first-child{grid-column:1/-1}.required{justify-content:flex-start}.actions{flex-wrap:wrap}.history-row{grid-template-columns:1fr 1fr}.history-row span:last-child{grid-column:1/-1}}
+.requirement-actions{display:flex;align-items:center;gap:12px}.ai-notice{margin:8px 0 0;padding:8px 10px;border-radius:6px;background:#eef6f0;color:#1f5a42;font-size:12.5px;line-height:1.5}.review-flag{padding:2px 6px;border-radius:999px;background:#fff4d6;color:#7d5c00;font-size:11px;white-space:nowrap}
 </style>

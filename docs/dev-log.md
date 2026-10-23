@@ -259,3 +259,11 @@
   - run `93a40c48...`：`succeeded`，suggestions=2（none+rewrite）、A6 passed 1/blocked 1；接受 rewrite，apply 生成新 draft `7f5cd425...`；suggest 5716ms、audit 1697ms。
 - 验证：`pytest` 144 passed；两次 smoke run/step 均 succeeded；输出无 Key/正文；临时库自动清理。
 - 遗留：WF-02 尚未接后端；账本字段（AI03）仍缺；云端 Dify 未复验；模型可能全部返回 none（链路通过 ≠ 建议质量）。
+
+## WF-02 接入与 AI03 账本（2026-10-23）
+
+- WF-02：新增严格 Schema（category/weight/source_quote/confidence/needs_review）+ 服务 + `POST /api/job-versions/{id}/extract-requirements`；只返回候选、不落库；Jobs 页“AI 提取要求”追加候选供审核。真实本地 Dify smoke 通过：2 条要求、source_quote 全部可回指 JD。
+- AI03：迁移 0009 增加 `model/prompt_set_version/input_hash/tokens/engine_run_id/decided_at`；DifyClient 记录 `total_tokens/workflow_run_id`；run_ai 汇总写入、decide 写决定时间；API/审核页展示。迁移 0009↔0008 往返通过。
+- 真实 WF-04+A6 账本证据：`tokens=6049`、`engine_run_id=c362aca7...`、`input_hash=47ed03ce...`、`prompt_set_version=suggest_v1@2026-10-23`；本轮 A6 全阻断，按 fail-closed 拒绝。
+- 验证：`pytest` **150 passed**；前端 tsc/vitest/build 全绿；两个独立 subagent（评审/真实 smoke）都在返回前失败，未形成第三方报告。
+- 安全：`.env.example` 曾在 `75b6f8a` 带入 suggest Key（未 push），已在 `f876127` 清空；建议轮换。
