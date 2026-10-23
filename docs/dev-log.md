@@ -148,3 +148,10 @@
 - 决策：保留 JSON Schema 的 `minLength`（仅约束“有值时”的 Dify 输出），并在 notes 说明后端容错；历史 changelog 行保留原表述作为历史。
 - 验证：8 个 JSON 可解析；Pydantic 实测 `value=""→None`、`rationale=""→None`、超长拒绝；case id 唯一且满足 ≥2 正/2 反。
 - 未验证：真实 Dify 需重新粘贴 1.1.1 prompt 并重跑评估；DSL 仍待回填；jd/resume 未接入后端。
+
+## P1-7：确定性 ASCII 实体子集守卫（2026-10-23）
+
+- 状态：完成并提交；verifier PASS（**109 passed ×2**；变异验证：删除实体守卫后单测与端到端必失败；临时库探针全 PASS）。
+- 做了什么：`_guard` 增加空/纯空白 `after_text` 阻断（`ai_fact_violation`）；新增 ASCII **实体候选**启发式（含词内 `+#.`、全大写、词内大写、非句首首字母大写；普通英文小写词不作为实体）；allowed = `before_text` + `evidence_ids` 条目 data 的递归字符串，**JD 不计入**；别名 `js/ts/py/postgres` 归一；规则 7 改为按去重 `item_id` 计数；8 个新测试（空 after、英文改写不误伤、Kubernetes 阻断、嵌套 evidence 放行、别名额、规则 7 三例）+ 端到端 blocked→accept 400。
+- 验证：109 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端/docs 改动。
+- 已知限制（A6 兜底）：中文实体、句首大写新专有名词、全小写新词元可能漏检；CI 的 Mock A6 恒 `passed`，真实 A6 语义未验证；实体守卫是纵深防御，不是唯一防线。

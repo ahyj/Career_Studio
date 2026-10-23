@@ -7,8 +7,9 @@ from app.models import AISuggestion, File, ResumeItem, ResumeVersion, Task
 from app.schemas.common import ItemIn
 from app.services.resumes import confirm as confirm_version, save_items
 from app.tasks.worker import claim, run_once
-from app.services.ai import cancel_run, decide, retry_run, run_ai
+from app.services.ai import _guard, cancel_run, decide, retry_run, run_ai
 from app.integrations.dify import DifyError, MockDifyClient
+from app.schemas.ai import SuggestionOut
 client=TestClient(app)
 def test_health(): assert client.get("/health").json()=={"status":"ok"}
 def test_resume_confirm_restore():
@@ -344,6 +345,239 @@ def test_ai_blocked_none_reports_audit_block_before_none():
     accepted=client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"accepted"})
     assert accepted.status_code==400 and accepted.json()["detail"]["code"]=="ai_blocked_by_audit"
     assert client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"rejected"}).status_code==200
+
+
+def _ai_candidate(**overrides):
+    """构造一条用于事实守卫单测的最小建议，只覆盖需要验证的字段。"""
+    data = {
+        "item_id": "itm_source",
+        "field": "text",
+        "suggestion_type": "rewrite",
+        "before_text": "使用 Python 构建服务",
+        "after_text": "使用 Python 构建服务",
+        "rationale": "对齐岗位关键词。",
+        "evidence_ids": ["itm_source"],
+        "risk_level": "low",
+        "fact_adding": False,
+    }
+    data.update(overrides)
+    return SuggestionOut.model_validate(data)
+
+
+def test_ai_guard_blocks_new_ascii_entity_not_in_source():
+    """场景：after 新增来源中不存在的 Kubernetes；预期实体子集守卫阻断，不放行到审计/应用。"""
+    source = [{"id": "itm_source", "data": {"text": "使用 Python 构建服务"}}]
+    status, violations = _guard(_ai_candidate(after_text="使用 Python 与 Kubernetes 构建服务"), source)
+    assert status == "blocked"
+    assert violations[0]["code"] == "entity_not_in_source"
+    assert violations[0]["field"] == "after_text"
+
+
+def test_ai_guard_allows_ascii_entity_already_in_before_text():
+    """场景：after 保留 before 中已有的 Python；预期守卫通过，不误伤原文实体。"""
+    source = [{"id": "itm_source", "data": {"text": "使用 Python 构建服务"}}]
+    status, violations = _guard(_ai_candidate(after_text="使用 Python 构建高可用服务"), source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_accepts_entity_from_evidence_item_text():
+    """场景：after 引用同一 evidence 条目另一个字段里的 Kubernetes；预期通过。
+
+    规则 5 的允许来源是 before_text + evidence_ids 条目文本，而不是只看 before_text。
+    """
+    source = [{"id": "itm_source", "data": {"title": "Kubernetes 平台", "text": "负责后端开发"}}]
+    candidate = _ai_candidate(before_text="负责后端开发", after_text="负责后端开发，维护 Kubernetes 平台")
+    status, violations = _guard(candidate, source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_ignores_case_and_word_internal_symbols():
+    """场景：after 只有大小写变化与词内符号（Node.js/C++/C#/full-stack）；预期不误报。
+
+    词元先 lower 归一，词内 . + # - 保留，所以这些技术名不会因大小写或符号被拆开。
+    """
+    text = "熟悉 Python、Node.js、C++、C# 与 full-stack 开发"
+    source = [{"id": "itm_source", "data": {"text": text}}]
+    candidate = _ai_candidate(before_text=text, after_text="熟悉 python、node.js、c++、c# 与 Full-Stack 开发")
+    status, violations = _guard(candidate, source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_leaves_chinese_entity_to_semantic_audit():
+    """场景：after 新增中文实体“某新公司”；预期本轮不阻断，由 A6 语义审计负责。
+
+    这是当前明确的分工现状：确定性守卫只覆盖 ASCII 实体（技术/产品/证书名），
+    中文公司/学校/证书名需要分词与语义判断，硬规则会误伤正常中文改写（docs/03 §10.3 规则 5）。
+    """
+    source = [{"id": "itm_source", "data": {"text": "负责后端开发"}}]
+    candidate = _ai_candidate(before_text="负责后端开发", after_text="负责后端开发，任职某新公司")
+    status, violations = _guard(candidate, source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_blocks_suggestion_item_outside_selected_snapshot():
+    """场景：建议 item_id 不在本次选中条目（规则 6/7）；预期阻断，不能靠候选自报进入流程。"""
+    source = [{"id": "itm_source", "data": {"text": "使用 Python"}}]
+    candidate = _ai_candidate(item_id="itm_other", evidence_ids=["itm_other"], before_text="使用 Python", after_text="使用 Python")
+    status, violations = _guard(candidate, source)
+    assert status == "blocked"
+    assert violations[0]["code"] == "ai_fact_violation"
+
+
+def test_ai_guard_blocks_empty_after_text():
+    """场景：before 有内容、after 为空或纯空白；预期按事实违规阻断，避免应用后写空 draft。"""
+    source = [{"id": "itm_source", "data": {"text": "使用 Python 构建服务"}}]
+    for after in ("", "   "):
+        status, violations = _guard(_ai_candidate(after_text=after), source)
+        assert status == "blocked"
+        assert violations == [{"code": "ai_fact_violation", "field": "after_text", "message": "建议文本为空", "severity": "high"}]
+
+
+def test_ai_guard_allows_english_rewrite_without_entity_false_positive():
+    """场景：英文改写只引入 Led/development 等普通词；预期不被实体守卫误杀。"""
+    source = [{"id": "itm_source", "data": {"text": "Developed backend service"}}]
+    candidate = _ai_candidate(before_text="Developed backend service", after_text="Led development of backend services")
+    status, violations = _guard(candidate, source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_collects_entities_from_nested_evidence_data():
+    """场景：evidence 条目 data 的嵌套 list/dict 含 Kubernetes；预期递归收集后放行。"""
+    source = [{"id": "itm_source", "data": {"text": "负责后端开发", "technologies": ["Kubernetes"], "bullets": [{"text": "维护 Kubernetes 平台"}]}}]
+    candidate = _ai_candidate(before_text="负责后端开发", after_text="负责后端开发，维护 Kubernetes 平台")
+    status, violations = _guard(candidate, source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_does_not_treat_non_strings_as_entities():
+    """场景：data 里有 None/数字；预期不会用 str(None) 误收来源实体，新增 None 仍阻断。"""
+    source = [{"id": "itm_source", "data": {"text": "负责后端开发", "note": None, "years": 3}}]
+    candidate = _ai_candidate(before_text="负责后端开发", after_text="负责后端开发，使用 None 框架")
+    status, violations = _guard(candidate, source)
+    assert status == "blocked" and violations[0]["code"] == "entity_not_in_source"
+
+
+def test_ai_guard_aliases_short_tech_names():
+    """场景：after 把 JS/Postgres 展开为 JavaScript/PostgreSQL；预期别名归一后不误报。"""
+    source = [{"id": "itm_source", "data": {"text": "熟悉 JS 与 Postgres"}}]
+    candidate = _ai_candidate(before_text="熟悉 JS 与 Postgres", after_text="熟悉 JavaScript 与 PostgreSQL")
+    status, violations = _guard(candidate, source)
+    assert status == "passed" and violations == []
+
+
+def test_ai_guard_blocks_entity_added_by_workflow_end_to_end():
+    """场景：Mock 运行产出 after 新增 Kubernetes；预期建议 audit_status=blocked，接受 400。
+
+    端到端锁定 fail-closed 链路：确定性守卫阻断 → 不进入 A6 → 落库 blocked →
+    decide accepted 返回 ai_blocked_by_audit → apply 也不可用。
+    """
+    class EntityAddingClient(MockDifyClient):
+        """在 Mock 夹具基础上给每条建议追加一个来源没有的 ASCII 实体。"""
+
+        def run(self, workflow, inputs):
+            result = super().run(workflow, inputs)
+            if workflow == "suggest_v1":
+                for suggestion in result["suggestions"]:
+                    suggestion["after_text"] = suggestion["before_text"] + "，熟悉 Kubernetes"
+            return result
+
+    resume = client.post("/api/resumes", json={"title": "Entity guard"}).json(); version = resume["versions"][0]
+    saved = client.put(f"/api/resume-versions/{version['id']}/items", json={"revision": version["revision"], "items": [
+        {"item_type": "project", "data": {"text": "使用 Python 构建服务"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids": [saved["items"][0]["id"]], "confirmed": True}).json()
+    run = client.post("/api/ai/runs", json={"preparation_id": preparation["id"]}).json()
+    with SessionLocal() as session:
+        run_ai(session, "local-owner", run["id"], client=EntityAddingClient())
+    detail = client.get(f"/api/ai/runs/{run['id']}").json()
+    assert detail["status"] == "succeeded"
+    target = detail["suggestions"][0]
+    assert target["audit_status"] == "blocked"
+    assert target["audit_report"]["violations"][0]["code"] == "entity_not_in_source"
+    accepted = client.post(f"/api/ai/suggestions/{target['id']}/decision", json={"decision": "accepted"})
+    assert accepted.status_code == 400 and accepted.json()["detail"]["code"] == "ai_blocked_by_audit"
+    assert client.post("/api/ai/apply", json={"version_id": version["id"], "suggestion_ids": [target["id"]]}).status_code == 400
+
+
+def test_ai_rule7_allows_multiple_fields_for_one_selected_item():
+    """场景：1 个选中条目产出 title/text 两个不同字段的改写；预期按不同 item_id 计数放行。"""
+    class TwoFieldClient(MockDifyClient):
+        """把单条目输出替换为同一条目的两个字段建议。"""
+
+        def run(self, workflow, inputs):
+            result = super().run(workflow, inputs)
+            if workflow == "suggest_v1":
+                item = inputs["items"][0]
+                result["suggestions"] = [
+                    {"item_id": item["id"], "field": field, "suggestion_type": "rewrite", "before_text": item["data"][field], "after_text": item["data"][field], "rationale": "保留原文。", "evidence_ids": [item["id"]], "risk_level": "low", "fact_adding": False}
+                    for field in ("title", "text")
+                ]
+            return result
+
+    resume = client.post("/api/resumes", json={"title": "Rule7 fields"}).json(); version = resume["versions"][0]
+    saved = client.put(f"/api/resume-versions/{version['id']}/items", json={"revision": version["revision"], "items": [
+        {"item_type": "project", "data": {"title": "项目标题", "text": "项目正文"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids": [saved["items"][0]["id"]], "confirmed": True}).json()
+    run = client.post("/api/ai/runs", json={"preparation_id": preparation["id"]}).json()
+    with SessionLocal() as session:
+        run_ai(session, "local-owner", run["id"], client=TwoFieldClient())
+    detail = client.get(f"/api/ai/runs/{run['id']}").json()
+    assert detail["status"] == "succeeded"
+    assert {suggestion["field"] for suggestion in detail["suggestions"]} == {"title", "text"}
+
+
+def test_ai_rule7_blocks_duplicate_item_field_pair():
+    """场景：同一 (item_id, field) 出现两条；预期整次 run failed，错误码 ai_fact_violation。"""
+    class DuplicateClient(MockDifyClient):
+        """把单条建议复制成两条，模拟模型重复输出。"""
+
+        def run(self, workflow, inputs):
+            result = super().run(workflow, inputs)
+            if workflow == "suggest_v1":
+                result["suggestions"] = result["suggestions"] * 2
+            return result
+
+    resume = client.post("/api/resumes", json={"title": "Rule7 duplicate"}).json(); version = resume["versions"][0]
+    saved = client.put(f"/api/resume-versions/{version['id']}/items", json={"revision": version["revision"], "items": [
+        {"item_type": "project", "data": {"text": "重复字段"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids": [saved["items"][0]["id"]], "confirmed": True}).json()
+    run = client.post("/api/ai/runs", json={"preparation_id": preparation["id"]}).json()
+    with SessionLocal() as session:
+        run_ai(session, "local-owner", run["id"], client=DuplicateClient())
+    detail = client.get(f"/api/ai/runs/{run['id']}").json()
+    assert detail["status"] == "failed" and detail["error_code"] == "ai_fact_violation"
+
+
+def test_ai_rule7_blocks_suggestion_item_outside_selected_snapshot():
+    """场景：输出建议引用未选中的 item_id；预期该建议被白名单阻断，run 仍成功。"""
+    class GhostItemClient(MockDifyClient):
+        """把建议的 item_id/evidence_ids 改成未选中条目。"""
+
+        def run(self, workflow, inputs):
+            result = super().run(workflow, inputs)
+            if workflow == "suggest_v1":
+                result["suggestions"][0]["item_id"] = "itm_not_selected"
+                result["suggestions"][0]["evidence_ids"] = ["itm_not_selected"]
+            return result
+
+    resume = client.post("/api/resumes", json={"title": "Rule7 ghost"}).json(); version = resume["versions"][0]
+    saved = client.put(f"/api/resume-versions/{version['id']}/items", json={"revision": version["revision"], "items": [
+        {"item_type": "project", "data": {"text": "选中条目"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids": [saved["items"][0]["id"]], "confirmed": True}).json()
+    run = client.post("/api/ai/runs", json={"preparation_id": preparation["id"]}).json()
+    with SessionLocal() as session:
+        run_ai(session, "local-owner", run["id"], client=GhostItemClient())
+    detail = client.get(f"/api/ai/runs/{run['id']}").json()
+    assert detail["status"] == "succeeded"
+    assert detail["suggestions"][0]["audit_status"] == "blocked"
+    assert detail["suggestions"][0]["audit_report"]["violations"][0]["code"] == "ai_fact_violation"
 
 
 def test_upload_sanitizes_path_traversal_filename():
