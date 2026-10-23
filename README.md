@@ -8,7 +8,7 @@ AI 生产路径固定为 **Dify + 云模型**；AI 只产出候选，必须经�
 
 - Step 0：主门禁达成（骨架/契约/CI）；页面/Dify 契约为简版。
 - Step 1–3：主门禁达成（上传/提取/查看、简历确认/恢复/预览页数、确定性匹配），剩余质量项已列在 `docs/08`。
-- Step 4：代码/Mock + **本地 Dify real smoke 通过**（suggest→A6→决定→apply draft）；云端 Dify 仍需单独配置/复验。
+- Step 4：代码/Mock + **本地 Dify real smoke 通过**（WF-04 suggest→A6→决定→apply draft；WF-02 JD 提取候选）；AI03 账本字段已补；云端 Dify 仍需单独配置/复验。
 - Step 5：PDF 主链路达成（两套模板、预览=PDF、历史不可变、字号 options、>2 页提示）。
 - Step 6：投递记录/状态机/事件历史达成，E2E 覆盖。
 - Step 7：工作台、设置、资料库/任务抽屉、编辑器自动保存+核对勾选、E2E 5/5、CI、seed、发布清单（`docs/09`）完成。
