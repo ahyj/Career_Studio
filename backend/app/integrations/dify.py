@@ -1,0 +1,79 @@
+"""封装 Dify Workflow HTTP 调用；只传 A0 快照，不访问本地数据源。"""
+import json
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from app.core.config import settings
+
+
+class DifyError(Exception):
+    """Dify 未配置、超时或返回无效响应时抛出的固定错误。"""
+
+    def __init__(self, code="ai_provider_error"):
+        self.code = code
+        super().__init__(code)
+
+
+class DifyClient:
+    """通过已发布 Workflow 执行同步阻塞调用；上层必须放入 Worker。"""
+
+    def __init__(self, base_url=None, timeout=None):
+        self.base_url = (base_url or settings.dify_base_url).rstrip("/")
+        self.timeout = timeout or settings.dify_timeout_seconds
+
+    def run(self, workflow, inputs):
+        workflow_config = {
+            "suggest_v1": (settings.dify_suggest_api_key, settings.dify_suggest_version, settings.dify_suggest_published, settings.dify_suggest_evaluated),
+            "fact_audit_v1": (settings.dify_audit_api_key, settings.dify_audit_version, settings.dify_audit_published, settings.dify_audit_evaluated),
+        }
+        configured = workflow_config.get(workflow)
+        if configured is None:
+            raise DifyError("ai_workflow_unavailable")
+        api_key, version, published, evaluated = configured
+        if not self.base_url or not api_key or not version or not published or not evaluated:
+            raise DifyError("ai_disabled")
+        payload = json.dumps({"inputs": inputs, "response_mode": "blocking", "user": "career-studio"}).encode()
+        request = Request(f"{self.base_url}/workflows/run", data=payload, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}, method="POST")
+        for attempt in range(2):
+            try:
+                with urlopen(request, timeout=self.timeout) as response:
+                    result = json.loads(response.read())
+                if result.get("data", {}).get("status") != "succeeded":
+                    raise DifyError()
+                outputs = result["data"]["outputs"]
+                value = outputs.get("result", outputs.get("text", outputs))
+                if isinstance(value, str):
+                    value = json.loads(value)
+                return value
+            except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, KeyError, TypeError, DifyError) as exc:
+                if attempt == 0 and isinstance(exc, (URLError, TimeoutError)):
+                    time.sleep(0.2)
+                    continue
+                raise DifyError(exc.code if isinstance(exc, DifyError) else "ai_provider_error") from None
+
+
+class MockDifyClient:
+    """返回固定契约夹具；仅测试和本地演示可显式注入。"""
+
+    def run(self, workflow, inputs):
+        if workflow == "suggest_v1":
+            suggestions = []
+            for item in inputs["items"]:
+                field = next((key for key, value in item["data"].items() if isinstance(value, str)), None)
+                if field:
+                    value = item["data"][field]
+                    suggestions.append({"item_id": item["id"], "field": field, "before_text": value, "after_text": value, "rationale": "Mock 示例保留原文，供审核流程演示。", "evidence_ids": [item["id"]], "risk_level": "low", "fact_adding": False})
+            return {"suggestions": suggestions, "questions": [], "no_suggestion": []}
+        if workflow == "fact_audit_v1":
+            return {"status": "passed", "violations": []}
+        raise DifyError("ai_workflow_unavailable")
+
+
+def configured_client():
+    """生产路径固定 Dify；Mock 只能由调用方显式传入。"""
+    if settings.ai_provider == "mock":
+        return MockDifyClient()
+    if settings.ai_provider != "dify":
+        raise DifyError("ai_disabled")
+    return DifyClient()

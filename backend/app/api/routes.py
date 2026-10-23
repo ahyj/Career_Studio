@@ -6,14 +6,16 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.core.config import settings
-from app.models import File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match
+from app.models import AIRun, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
 from app.schemas.resume import ResumeCreate, ResumeOut, VersionOut
 from app.schemas.common import ItemIn
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
+from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
+from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 router=APIRouter(); owner=settings.owner_id
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
 @router.post("/files", response_model=FileOut)
@@ -183,3 +185,64 @@ def match_report(mid: str, session: Session = Depends(db)):
     report = get_match(session, owner, mid)
     if not report: err("match_not_found", 404)
     return report
+
+@router.post("/ai/preparations", response_model=PreparationOut)
+def create_preparation(version_id: str, payload: PreparationIn, session: Session = Depends(db)):
+    """创建发送前快照；未勾选确认时只保存，不允许运行。"""
+    try: return prepare(session, owner, version_id, payload.item_ids, payload.confirmed, payload.match_id, payload.include_contact)
+    except ValueError as exc: err(str(exc))
+
+@router.post("/ai/runs")
+def create_ai_run(payload: RunCreateIn, request: Request, session: Session = Depends(db)):
+    """创建 queued AI 任务；真实调用只由 Worker 执行。"""
+    try:
+        run = queue_run(session, owner, payload.preparation_id, request.headers.get("Idempotency-Key"))
+        return serialize_ai_run(session, run)
+    except ValueError as exc: err(str(exc))
+
+def serialize_ai_run(session, run):
+    """返回运行账本和审核所需元数据，不返回 Dify 密钥或正文日志。"""
+    suggestions = session.query(AISuggestion).filter_by(run_id=run.id).all()
+    steps = session.query(AIRunStep).filter_by(run_id=run.id).order_by(AIRunStep.step_no).all()
+    return {
+        "id": run.id,
+        "status": run.status,
+        "provider": run.provider,
+        "deployment": settings.dify_deployment,
+        "workflow_version": run.workflow_version,
+        "duration_ms": run.duration_ms,
+        "error_code": run.error_code,
+        "questions": run.questions,
+        "no_suggestion": run.no_suggestion,
+        "steps": [{"step_no": step.step_no, "step": step.step, "workflow_version": step.workflow_version, "status": step.status, "duration_ms": step.duration_ms, "error_code": step.error_code} for step in steps],
+        "suggestions": [{"id": s.id, "item_id": s.item_id, "field": s.field, "before": s.before_text, "after": s.after_text, "rationale": s.rationale, "evidence_ids": s.evidence_ids, "risk": s.risk, "fact_adding": s.fact_adding, "audit_status": s.audit_status, "audit_report": s.audit_report, "decision": s.decision, "edited_text": s.edited_text, "fact_confirmed": s.fact_confirmed, "applied_version_id": s.applied_version_id} for s in suggestions],
+    }
+
+@router.get("/ai/runs/{run_id}")
+def read_ai_run(run_id: str, session: Session = Depends(db)):
+    """按所有者读取 AI 运行账本和逐条建议。"""
+    run = session.query(AIRun).filter_by(id=run_id, owner_id=owner).first()
+    if not run: err("ai_run_not_found", 404)
+    return serialize_ai_run(session, run)
+
+@router.post("/ai/runs/{run_id}/cancel")
+def cancel_ai_run(run_id: str, session: Session = Depends(db)):
+    try: return serialize_ai_run(session, cancel_run(session, owner, run_id))
+    except ValueError as exc: err(str(exc))
+
+@router.post("/ai/runs/{run_id}/retry")
+def retry_ai_run(run_id: str, request: Request, session: Session = Depends(db)):
+    try: return serialize_ai_run(session, retry_run(session, owner, run_id, request.headers.get("Idempotency-Key")))
+    except ValueError as exc: err(str(exc))
+
+@router.post("/ai/suggestions/{sid}/decision")
+def decide_suggestion(sid: str, payload: DecisionIn, session: Session = Depends(db)):
+    """记录接受、修改或拒绝，不自动应用建议。"""
+    try: return decide(session, owner, sid, payload.decision, payload.edited_text, payload.fact_confirmed).__dict__
+    except ValueError as exc: err(str(exc))
+
+@router.post("/ai/apply")
+def apply_ai(payload: ApplyIn, session: Session = Depends(db)):
+    """只创建新 draft，不覆盖基础版本或 confirmed 版本。"""
+    try: return apply_suggestions(session, owner, payload.version_id, payload.suggestion_ids)
+    except ValueError as exc: err(str(exc))

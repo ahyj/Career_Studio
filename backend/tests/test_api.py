@@ -1,8 +1,10 @@
 from fastapi.testclient import TestClient
 from app.main import app
 from app.db.session import SessionLocal
-from app.models import Task
-from app.tasks.worker import claim
+from app.models import AISuggestion, Task
+from app.tasks.worker import claim, run_once
+from app.services.ai import decide, retry_run, run_ai
+from app.integrations.dify import DifyError, MockDifyClient
 client=TestClient(app)
 def test_health(): assert client.get("/health").json()=={"status":"ok"}
 def test_resume_confirm_restore():
@@ -76,3 +78,85 @@ def test_job_to_match_report_exposes_locatable_evidence_and_history():
     history = client.get("/api/matches", params={"job_version_id": job_version["id"]})
     assert history.status_code == 200
     assert any(row["id"] == report["id"] for row in history.json())
+
+def test_ai_mock_worker_applies_only_to_new_draft():
+    resume = client.post("/api/resumes", json={"title":"AI"}).json(); version = resume["versions"][0]
+    saved = client.put(f"/api/resume-versions/{version['id']}/items", json=[
+        {"item_type":"project","data":{"text":"原始事实"}},
+        {"item_type":"project","data":{"text":"第二条事实"}},
+        {"item_type":"project","data":{"text":"第三条事实"}},
+    ]).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    prepared = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids":[],"confirmed":False})
+    assert prepared.status_code == 200
+    assert client.post("/api/ai/runs", json={"preparation_id":prepared.json()["id"]}).status_code == 400
+    prepared = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids":[item["id"] for item in saved["items"]],"confirmed":True}).json()
+    assert prepared["scope"]["omitted_fields"] == ["contact", "original_file"]
+    run = client.post("/api/ai/runs", json={"preparation_id":prepared["id"]}, headers={"Idempotency-Key":"mock-worker-e2e"}).json()
+    assert run["status"] == "queued"
+    assert run_once(client=MockDifyClient())
+    run = client.get(f"/api/ai/runs/{run['id']}").json()
+    suggestions = run["suggestions"]
+    assert len(suggestions) == 3
+    assert run["workflow_version"] == "suggest_v1" and run["duration_ms"] >= 0
+    assert run["steps"][0]["step"] == "suggest_v1"
+    assert all(step["step"] == "fact_audit_v1" for step in run["steps"][1:])
+    assert all(suggestion["audit_status"] == "passed" for suggestion in suggestions)
+    modified = client.post(f"/api/ai/suggestions/{suggestions[0]['id']}/decision", json={"decision":"modified"})
+    assert modified.status_code == 400
+    modified = client.post(f"/api/ai/suggestions/{suggestions[0]['id']}/decision", json={"decision":"modified","edited_text":"人工修改后的内容","fact_confirmed":True})
+    assert modified.status_code == 200
+    assert client.post(f"/api/ai/suggestions/{suggestions[1]['id']}/decision", json={"decision":"accepted"}).status_code == 200
+    rejected = client.post(f"/api/ai/suggestions/{suggestions[2]['id']}/decision", json={"decision":"rejected"})
+    assert rejected.status_code == 200
+    decided = client.post(f"/api/ai/suggestions/{suggestions[0]['id']}/decision", json={"decision":"rejected"})
+    assert decided.status_code == 400
+    assert modified.json()["edited_text"] == "人工修改后的内容"
+    draft = client.post("/api/ai/apply", json={"version_id":version["id"],"suggestion_ids":[suggestions[0]["id"],suggestions[1]["id"]]}).json()
+    assert draft["status"] == "draft" and draft["id"] != version["id"]
+    detail = client.get(f"/api/resumes/{resume['id']}").json()
+    draft_detail = next(item for item in detail["versions"] if item["id"] == draft["id"])
+    assert draft_detail["items"][0]["data"]["text"] == "人工修改后的内容"
+    assert draft_detail["items"][1]["data"]["text"] == "第二条事实"
+    assert client.post("/api/ai/apply", json={"version_id":version["id"],"suggestion_ids":[suggestions[0]["id"]]}).status_code == 400
+
+
+def test_ai_new_fact_requires_explicit_confirmation_and_audit_block_fails_closed():
+    resume=client.post("/api/resumes",json={"title":"Fact review"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json=[{"item_type":"project","data":{"text":"已确认经历"}}]).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved["items"][0]["id"]],"confirmed":True}).json()
+    run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
+    assert run_once(client=MockDifyClient())
+    with SessionLocal() as session:
+        suggestion = AISuggestion(run_id=run["id"], item_id=saved["items"][0]["id"], field="text", before_text="已确认经历", after_text="新增成果", rationale="r", evidence_ids=[saved["items"][0]["id"]], risk="high", fact_adding=True, audit_status="passed")
+        session.add(suggestion); session.commit()
+        try:
+            decide(session,"local-owner",suggestion.id,"accepted",fact_confirmed=False)
+            assert False, "未确认新增事实应拒绝接受"
+        except ValueError as exc:
+            assert str(exc) == "ai_fact_confirmation_required"
+        suggestion.audit_status = "blocked"; session.commit()
+        try:
+            decide(session,"local-owner",suggestion.id,"accepted",fact_confirmed=True)
+            assert False, "审计阻断建议不得接受"
+        except ValueError as exc:
+            assert str(exc) == "ai_blocked_by_audit"
+
+
+def test_ai_failed_run_retry_uses_new_run_and_preserves_old_ledger():
+    resume = client.post("/api/resumes",json={"title":"Retry"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json=[{"item_type":"project","data":{"text":"事实"}}]).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved['items'][0]['id']],"confirmed":True}).json()
+    run=client.post("/api/ai/runs",json={"preparation_id":preparation['id']}).json()
+    with SessionLocal() as session:
+        class FailingClient:
+            def run(self, workflow, inputs):
+                raise DifyError("ai_provider_error")
+        run_ai(session,"local-owner",run["id"],client=FailingClient())
+        retried_row=retry_run(session,"local-owner",run["id"],"retry-once")
+        retry_id=retried_row.id
+    retried=client.get(f"/api/ai/runs/{retry_id}").json()
+    assert retried["id"] != run["id"] and retried["status"] == "queued"
+    assert client.get(f"/api/ai/runs/{run['id']}").json()["status"] == "failed"

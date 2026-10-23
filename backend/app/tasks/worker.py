@@ -10,11 +10,14 @@ def claim(session):
     if not task: return None
     task.status="running"; task.attempt += 1; task.lease_until=now+timedelta(seconds=30); session.commit(); return task
 
-def run_once():
+def run_once(client=None):
     with SessionLocal() as session:
         task=claim(session)
         if task is None: return False
         if task.cancel_requested: task.status="cancelled"
+        elif task.kind == "ai_run":
+            from app.services.ai import run_ai
+            run_ai(session, task.owner_id, task.payload["run_id"], client=client)
         elif task.kind == "extract_file":
             from app.api.routes import extract_file
             row=session.get(__import__("app.models", fromlist=["File"]).File, task.payload["file_id"])
