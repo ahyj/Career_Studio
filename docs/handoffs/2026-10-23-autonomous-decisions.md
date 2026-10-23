@@ -22,6 +22,8 @@
 | D-13 | 否定窗口闭环（正向词排除 + 空格否定 + 尾标点）后才提交 P1-5 | 验证发现会把硬性 missing 翻 failed，属真回归 | P1-5c/d/e 三轮修复；P1-5 以 `ab10bfb` 提交（matching 54 例、91 passed） | 否 |
 | D-14 | 停止扩匹配规则引擎；剩余边界一律文档化 | 已迭代 5 轮，边际收益低；P2 不阻塞 MVP | 跨分句/并列否定、要求侧修饰语、年限/学历/语言等级、连词嵌入等写入 docs/02 §7.11 与 docs/08 §3.1 | 否（可回来后再排期） |
 | D-15 | 代码与文档分开提交，文档标注提交哈希 | 避免并行任务混提交 | `ab10bfb` 代码 + 文档 v0.3 同步 | 否 |
+| D-16 | PDF 浏览器使用系统 Edge 回退，不强制下载 Playwright Chromium | Chromium 下载在受限网络下停滞；Edge 同为 Chromium 内核且已安装 | 渲染器按 bundled chromium → msedge → chrome 顺序启动；spike 1 页中文 PDF 通过；dev-log 记录 | 是（若你要求必须内置 Chromium，需换网络重试下载） |
+| D-17 | 「预览=PDF」采用“临时渲染 PDF、不落 documents”的实现 | docs/04 Step 5 门禁要求预览=PDF；docs/02 §11.2 只规定预览不写 documents | 预览与正式 PDF 共用模板/投影/渲染器；预览不产生历史记录；在 dev-log/docs/08 记录与 §11.2 的取舍 | 是（若你希望保留 HTML iframe 预览，可再改） |
 
 ## 暂停条件（仅这些情况停下等用户）
 

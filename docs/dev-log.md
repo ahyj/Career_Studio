@@ -162,3 +162,12 @@
 - 做了什么：`apply_suggestions()` 在通用不可应用错误前先报 `ai_blocked_by_audit`；可选 string（`requirement_id` 等）空串/纯空白归一化为 `None`，白名单判断改 `is not None`；`value`/`rationale` 纯空白→`None`；`SuggestionQuestion` 按 §5.4 补可选 `requirement_id`；`cancel_run` 对 queued 运行写 `finished_at` 与 `duration_ms`；`tests/conftest.py` autouse 清理残留 queued 运行/任务；补强断言（blocked+none 的 DB 决定、none 类型序列、rationale 1000 边界）；修正两处注释。
 - 验证：118 passed ×2；Schema 探针（空串/空白/非空/1000 边界）；compileall exit 0；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
 - 遗留（P2，未扩范围）：apply 同时含 blocked 与不存在 ID 时先报 blocked（未定义优先级）；`SuggestionQuestion.requirement_id` 尚未写进 `infra/dify` 契约/prompt；纯空白超长会先归一化为 None（绕过 max_length，无落库风险）；conftest 清理可能掩盖“用例忘记清理”的泄漏；`serialize_ai_run` 未返回 `requirement_id`；前端缺 `ai_blocked_by_audit` 文案映射。
+
+## Step 5 B0 spike：PDF 技术路径（2026-10-23）
+
+- 状态：spike 完成；尚未进入 Step 5 门禁。
+- 依赖：`jinja2==3.1.6`、`playwright==1.64.1`（`uv add`，pyproject/uv.lock 已更新）。
+- 浏览器：Playwright Chromium 下载在本环境网络中长时间无进展，未完成；改用系统 **Microsoft Edge 155.0.4283.62**（Chromium 内核，Playwright `channel="msedge"`），不额外下载浏览器。渲染器计划按 `bundled chromium → msedge → chrome` 顺序回退。
+- spike 结果：中文 A4 简历（含工作/项目/技能、长中文 bullet）→ **1 页**、75,665 bytes；`java_script_enabled=False` 下 JS 探针文本保持 `ORIGINAL`；`http://example.com/x.png` 请求被拦截；`msyh.ttc`/`simsun.ttc` 字体存在。
+- 结论：Jinja2 + Playwright（系统 Edge）路径可用；PDF 只从 confirmed 版本生成，预览复用同一模板/投影。
+- 风险：系统 Edge/Chrome 升级可能改变分页；Windows 服务权限/无桌面会话启动需验证；字体嵌入未逐字验证；CSS 分页（长表格/双栏断层）需模板回归；Playwright 浏览器下载在受限网络下不可用。
