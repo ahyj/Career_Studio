@@ -4,7 +4,7 @@
 >
 > 当前状态（2026-10-23）：
 > - 未调用真实 Dify / 云模型；未写入任何密钥、真实简历或真实 JD 正文。
-> - 已回填 **WF-04 `career-studio-suggest-v1.yml`** 与 **WF-02 `career-studio-jd-extract-v1.yml`** 两份 DSL；`fact_audit_v1`（A6）与 `resume_extract_v1` 的 DSL 仍待回填。
+> - 已回填 **WF-04 `career-studio-suggest-v1.yml`**、**A6 `career-studio-fact-audit-v1.yml`**、**WF-02 `career-studio-jd-extract-v1.yml`** 三份 DSL；`resume_extract_v1` 的 DSL 仍待回填（可延期）。
 > - `suggest_v1`、`fact_audit_v1` 的后端调用路径已在 `backend/app/integrations/dify.py` 映射；`jd_extract_v1`、`resume_extract_v1` 尚未接入后端（详见“已知差异与对齐风险”）。
 > - `suggest_v1`/`fact_audit_v1` 契约已按 docs/03 §10.2 与 P1-6/P1-6b2 后端 Schema 校正（suggestion_type=none、question rationale 可选、audit value 可选；`value`/`rationale` 的空串由后端归一化为未提供）。
 > - **真实 smoke 尚未执行**：需要 Dify 应用 API Key/版本/发布/评估状态；WF-04 可以导入并发布，但后端一次 suggest 运行还会调用 A6，缺少 `fact_audit_v1` 会 fail-closed。
@@ -32,8 +32,8 @@ infra/dify/
     ├── jd_extract_v1.contract.json
     ├── resume_extract_v1.contract.json
     ├── career-studio-suggest-v1.yml      # WF-04 已回填（Dify 导出）
+    ├── career-studio-fact-audit-v1.yml   # A6 已回填（Dify 导出）
     ├── career-studio-jd-extract-v1.yml   # WF-02 已回填（Dify 导出；后端未接入）
-    ├── fact_audit_v1.dsl.yml         # 待回填（当前不存在）
     ├── resume_extract_v1.dsl.yml     # 待回填（当前不存在；可延期）
     └── eval/                         # 评估夹具：每条 workflow ≥2 正例 + ≥2 反例
         ├── suggest_v1.json
@@ -55,7 +55,7 @@ infra/dify/
 | 编号 | workflow | task_type | MVP 状态 | 后端调用 | 契约 | Prompt | Spec | Eval | DSL |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | WF-04 | `suggest_v1` | `suggest` | **必须** | 已映射（`DifyClient`） | ✅ v3 | ✅ | ✅ | ✅ 4 正/5 反 | ✅ `career-studio-suggest-v1.yml` |
-| A6 | `fact_audit_v1` | `audit` | **必须** | 已映射（独立调用） | ✅ v3 | ✅ | ✅ | ✅ 4 正/6 反 | ❌ 待回填 |
+| A6 | `fact_audit_v1` | `audit` | **必须** | 已映射（独立调用） | ✅ v3 | ✅ | ✅ | ✅ 4 正/6 反 | ✅ `career-studio-fact-audit-v1.yml` |
 | WF-02 | `jd_extract_v1` | `extract_requirements` | **必须** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/5 反 | ✅ `career-studio-jd-extract-v1.yml`（未接后端） |
 | WF-01 | `resume_extract_v1` | `extract_resume` | **可延期，先留契约** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/4 反 | 待回填（可延期） |
 
