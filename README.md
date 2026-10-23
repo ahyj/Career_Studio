@@ -1,13 +1,99 @@
 # Career Studio
 
-## 本地开发
+Career Studio 是一个本地单用户的求职工作台：把简历、岗位 JD、确定性匹配、AI 建议审核、PDF 文档与投递记录串成一条可回看的流程。
 
-后端：`cd backend; uv run uvicorn app.main:app --reload`
+AI 生产路径固定为 **Dify + 云模型**；AI 只产出候选，必须经过 Schema/事实守卫/A6 审计和人工确认，且只能生成新的 `draft`，不能写 `confirmed` 版本。
 
-迁移：`cd backend; uv run alembic upgrade head`
+## 当前状态
 
-> 先迁移，再启动：后端启动时不再自动建表，Alembic 是唯一建表路径。
-> 首次运行或拉取新代码后，先执行 `uv run alembic upgrade head`，再启动 uvicorn；
-> 否则接口会因缺表而失败。
+- Step 0–4：主体功能已实现，但门禁未正式关闭（真实 Dify smoke 待外部配置；Step 1/2/3 仍有 E2E、规则夹具等待补项）。
+- Step 5：PDF 主链路可用（两套模板、预览=PDF、生成历史不可变），缺 options 生效、>2 页提示、字体/e2e 回归。
+- Step 6：投递记录/状态机/事件历史可用，缺 E2E、拖拽看板、备注编辑。
+- Step 7：工作台、设置/关于已做；上传/资料库、编辑器自动保存、5 条 e2e、发布清单仍未完成。
+- 详细差异以 [`docs/08-实现状态与差异清单.md`](docs/08-实现状态与差异清单.md) 为准；不要把它读成“全部完成”。
 
-前端：`cd frontend; pnpm install; pnpm dev`
+## 技术栈
+
+Vue 3 + TypeScript + Vite + Element Plus + Pinia/TanStack Query · FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic · SQLite（WAL）· Jinja2 + Playwright（Chromium 内核）· Dify。
+
+## 快速开始（Windows 本机）
+
+前置：Python 3.12 + [uv](https://docs.astral.sh/uv/)、Node.js 22 + pnpm。
+
+```powershell
+# 1) 后端依赖 + 迁移（Alembic 是唯一建表路径）
+cd backend
+uv sync --extra test
+uv run alembic upgrade head
+
+# 2) 可选：生成演示数据（简历/岗位/匹配）
+uv run python scripts/seed_demo.py
+
+# 3) 启动 API（8000）
+uv run uvicorn app.main:app --reload
+
+# 4) 另开终端：启动 Worker（异步 AI/PDF 任务）
+cd backend
+uv run python -m app.tasks.worker
+```
+
+```powershell
+# 5) 前端（5173，代理 /api → 8000）
+cd frontend
+pnpm install
+pnpm dev
+```
+
+打开 `http://127.0.0.1:5173`。后端启动不会自动建表，拉新代码后先 `uv run alembic upgrade head`。
+
+## 配置
+
+复制 `.env.example` 为 `.env`（已被 `.gitignore` 忽略），按需填写：
+
+- `DATABASE_URL`、`STORAGE_DIR`、`OWNER_ID`
+- Dify：`DIFY_BASE_URL`、`DIFY_SUGGEST_API_KEY`、`DIFY_SUGGEST_VERSION`、`DIFY_SUGGEST_PUBLISHED`、`DIFY_SUGGEST_EVALUATED`；审计同理 `DIFY_AUDIT_*`
+
+密钥只放后端环境变量，不进代码/文档/前端；设置页只显示“是否已配置/发布/评估”，不下发密钥。
+
+### Dify（外部阻塞项）
+
+`infra/dify/` 提供 suggest/audit/jd_extract/resume_extract 的 contract、prompt、spec、eval 与接入说明。真实 smoke 需要你：
+
+1. 在 Dify 建应用、按 prompts 配置、跑评估集并发布；
+2. 导出 DSL 回填 `infra/dify/workflows/<name>.dsl.yml`；
+3. 在 `.env` 配置应用密钥与版本；
+4. 回传应用名/版本/发布/评估状态（不要发密钥）。
+
+完成前 Step 4 不能宣称关闭。
+
+## 测试
+
+```powershell
+# 后端（CI 全部走 Mock，不访问真实 Dify；PDF 用例需本机 Edge/Chrome，Linux CI 会 skip）
+cd backend
+uv run pytest -q
+
+# 前端
+cd frontend
+pnpm exec tsc --noEmit
+pnpm test
+pnpm build
+```
+
+CI：`.github/workflows/ci.yml` 跑后端 pytest + 前端 tsc/test/build（未跑 e2e/真实 Dify）。
+
+## 目录
+
+```text
+backend/   FastAPI 应用、Alembic 迁移、测试、演示脚本
+frontend/  Vue 3 页面（工作台/简历/岗位/建议/文档/投递/设置）
+docs/      设计基线 00–07、实现状态 08、dev-log、handoffs
+infra/     Dify 资产（contracts/prompts/specs/eval）
+```
+
+## 已知缺口（MVP 收尾前）
+
+- 真实 Dify smoke 与已发布 workflow 评估（外部依赖）。
+- 5 条 Step 7 e2e、上传/资料库 UI、任务抽屉、编辑器自动保存/“已核对事实”勾选。
+- 匹配剩余边界、PDF options/页数提示/字体逐字回归、投递看板与备注编辑。
+- CI 未包含 e2e/迁移往返；`ruff`/`pyright`/ESLint 尚未接入。

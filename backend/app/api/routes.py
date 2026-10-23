@@ -21,6 +21,7 @@ from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queu
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
 from app.services.render import render_preview
+from app.services.overview import meta as app_meta, overview as app_overview
 router=APIRouter(); owner=settings.owner_id
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
 
@@ -427,3 +428,15 @@ def update_application_status(aid: str, payload: ApplicationStatusIn, session: S
         application = update_status(session, owner, aid, payload.status, payload.note)
     except ValueError as exc: err(str(exc))
     return serialize_application(application)
+
+# ===== Step 7 工作台/设置 =====
+
+@router.get("/overview")
+def overview(session: Session = Depends(db)):
+    """工作台概览：只返回计数、状态与最近投递，不返回简历/JD 正文。"""
+    return app_overview(session, owner)
+
+@router.get("/meta")
+def meta():
+    """设置/关于页：Dify 配置是否就绪 + 隐私边界 + 版本；不下发密钥。"""
+    return app_meta()

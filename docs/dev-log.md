@@ -195,3 +195,11 @@
 - 决策：`job_version` 必须 confirmed（投递固定引用已审核 JD）；PDF 可选，缺省显示“待补材料”；状态用英文码 + 中文标签；看板以“状态 chip 过滤 + 列表”代替拖拽看板，避免 MVP 引入拖拽依赖。
 - 验证：134 passed；迁移 0008 随 conftest 全量升级通过；临时库 + 临时存储 + 后端 8000 + Vite 5173 冒烟：2 条投递、9 个状态 chip、历史展开正常、无 JS 错误（仅 favicon 404）。
 - 遗留：无自动化 E2E（Step 7 补）；无备注/渠道编辑、详情抽屉、拖拽看板；PDF 关联需先有 ready 文档；统计/导出按 V1.5。
+
+## Step 7（部分）：工作台、设置/关于、CI、演示数据、README（2026-10-23）
+
+- 状态：部分完成并提交；backend `pytest` **136 passed**（overview 新增 2）；frontend `tsc`/`vitest`（8）/`build` 全 0；Chrome 冒烟工作台/设置两页通过。
+- 做了什么：新增只读聚合 `GET /api/overview`（计数/状态/最近投递/下一步）与 `GET /api/meta`（Dify 配置是否就绪、隐私边界、版本；不下发密钥）；工作台重做为“关键数据 + 下一步 + 最近投递”；新增设置/关于页（只读 AI 状态、隐私、技术栈）；导航补齐 7 项；CI 增加前端 `tsc`/`vitest`；`backend/scripts/seed_demo.py` 演示数据；README 重写（启动/测试/Dify/缺口）。
+- 决策：设置页只读，不提供密钥编辑/多 Provider；PDF 浏览器用例在非 Windows CI 整模块 skip（Linux 无 Edge/Chrome）；工作台只做引导，不做报表。
+- 验证：136 passed；seed 脚本在临时库跑通（简历/岗位/匹配 ID 输出）；Chrome 冒烟工作台/设置无 JS 错误。
+- 遗留：5 条 Step 7 e2e、上传/资料库 UI、任务抽屉、编辑器自动保存/“已核对事实”勾选、release 清单与离线演示；CI 未跑 e2e。

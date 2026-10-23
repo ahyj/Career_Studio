@@ -6,11 +6,19 @@
 from fastapi.testclient import TestClient
 from playwright.sync_api import Error as PlaywrightError
 
+import pytest
+import sys
+
 from app.db.session import SessionLocal
 from app.main import app
 from app.models import Document, File, ResumeVersion, Task
 from app.services.documents import list_published_templates, project_resume
 from app.services.render import render_html
+
+# PDF 用例依赖系统 Edge/Chrome（Playwright Chromium 下载在受限网络下不可用）；
+# Linux CI 无浏览器时整模块跳过，后端其余测试不受影响。
+if sys.platform != "win32":
+    pytest.skip("PDF 浏览器用例仅在本机 Windows（Edge/Chrome）运行", allow_module_level=True)
 
 client = TestClient(app)
 CLASSIC_VERSION_ID = "00000000-0000-4000-8000-000000000011"

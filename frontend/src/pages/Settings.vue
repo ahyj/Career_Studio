@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { ElAlert, ElButton, ElSkeleton, ElTag } from 'element-plus'
+
+/** 设置/关于：只读展示 Dify 配置是否就绪、隐私边界与版本；密钥永不下发。 */
+type Channel = { configured: boolean; published: boolean; evaluated: boolean; version: string }
+type Meta = {
+  name: string
+  version: string
+  user_mode: string
+  ai: { provider: string; deployment: string; suggest: Channel; audit: Channel }
+  privacy: Record<string, string>
+  stack: string[]
+}
+
+const state = ref<'loading' | 'error' | 'success'>('loading')
+const error = ref('')
+const meta = ref<Meta>()
+
+async function load() {
+  state.value = 'loading'
+  error.value = ''
+  try {
+    const response = await fetch('/api/meta')
+    if (!response.ok) throw new Error('设置加载失败，请检查网络后重试')
+    meta.value = await response.json()
+    state.value = 'success'
+  } catch (cause) {
+    state.value = 'error'
+    error.value = cause instanceof Error ? cause.message : '设置加载失败'
+  }
+}
+
+function readiness(channel: Channel) {
+  if (!channel.configured) return { label: '未配置', type: 'info' as const }
+  if (!channel.published) return { label: '已配置，未发布', type: 'warning' as const }
+  if (!channel.evaluated) return { label: '已发布，未评估', type: 'warning' as const }
+  return { label: '已就绪', type: 'success' as const }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="settings">
+    <header class="page-head">
+      <div>
+        <p class="kicker">设置与关于</p>
+        <h1>本地单用户，AI 配置只读</h1>
+        <p class="lede">这里不提供密钥编辑：密钥只放后端环境变量；页面只告诉你 Dify 是否已配置、发布、评估。</p>
+      </div>
+      <el-tag v-if="meta" effect="plain" round>{{ meta.version }}</el-tag>
+    </header>
+
+    <el-skeleton v-if="state === 'loading'" :rows="6" animated />
+    <el-alert v-else-if="state === 'error'" type="error" :closable="false" show-icon :title="error">
+      <el-button text type="primary" @click="load">重新加载</el-button>
+    </el-alert>
+
+    <template v-else-if="meta">
+      <section class="panel">
+        <h2>AI 连接</h2>
+        <p class="panel-lede">生产路径固定为 Dify + 云模型；未配置时 AI 功能失败降级，手动编辑/匹配/PDF 仍可用。</p>
+        <dl class="facts">
+          <div><dt>Provider</dt><dd>{{ meta.ai.provider }}</dd></div>
+          <div><dt>部署</dt><dd>{{ meta.ai.deployment }}</dd></div>
+          <div><dt>运行模式</dt><dd>{{ meta.user_mode }}</dd></div>
+        </dl>
+        <div class="channels">
+          <article v-for="channel in [{ key: 'suggest', name: '建议 workflow', data: meta.ai.suggest }, { key: 'audit', name: '审计 workflow', data: meta.ai.audit }]" :key="channel.key">
+            <div class="channel-head">
+              <strong>{{ channel.name }}</strong>
+              <el-tag :type="readiness(channel.data).type" effect="plain" size="small">{{ readiness(channel.data).label }}</el-tag>
+            </div>
+            <small>{{ channel.data.version || '未设置版本' }} · {{ channel.data.configured ? '密钥已配置' : '密钥未配置' }}</small>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>数据边界</h2>
+        <ul class="privacy">
+          <li v-for="(value, key) in meta.privacy" :key="key">{{ value }}</li>
+        </ul>
+      </section>
+
+      <section class="panel">
+        <h2>关于</h2>
+        <p class="panel-lede">{{ meta.name }} · MVP 本地版。技术栈：{{ meta.stack.join(' / ') }}。</p>
+        <p class="muted">真实 Dify 连接仍是发布前的外部阻塞项；未完成前不要宣称 AI 已上线。</p>
+      </section>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.settings { max-width: 980px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
+.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
+h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; }
+.lede { margin: 10px 0 0; color: #5d6d63; max-width: 46em; line-height: 1.6; }
+.panel { margin-bottom: 18px; padding: 20px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fbfdfb; }
+h2 { margin: 0 0 8px; font-size: 16px; color: #22302a; }
+.panel-lede { margin: 0 0 12px; color: #52645a; line-height: 1.6; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+.facts div { padding: 10px 12px; border: 1px solid #e4eae5; border-radius: 8px; background: #fff; }
+dt { color: #7a8a80; font-size: 12px; }
+dd { margin: 3px 0 0; color: #22302a; font-weight: 600; }
+.channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.channels article { padding: 12px; border: 1px solid #e4eae5; border-radius: 8px; background: #fff; }
+.channel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.channels small { color: #7a8a80; font-size: 12px; }
+.privacy { margin: 0; padding-left: 18px; display: grid; gap: 7px; color: #52645a; line-height: 1.55; }
+.muted { margin: 0; color: #7a8a80; font-size: 13px; }
+@media (max-width: 760px) { .facts, .channels { grid-template-columns: 1fr; } .page-head { flex-direction: column; } }
+</style>
