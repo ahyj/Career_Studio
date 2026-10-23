@@ -139,6 +139,23 @@ def file_text(fid:str, session:Session=Depends(db)):
     row=session.query(FileText).filter_by(file_id=fid,owner_id=owner).order_by(FileText.created_at.desc()).first()
     if not row: err("text_not_found",404)
     return row
+@router.get("/tasks")
+def list_tasks(limit: int = 20, session: Session = Depends(db)):
+    """最近任务（上传提取/AI/PDF）；只给状态与错误码，不返回正文。"""
+    limit = min(100, max(1, limit))
+    rows = session.query(Task).filter_by(owner_id=owner).order_by(Task.created_at.desc()).limit(limit).all()
+    return [
+        {
+            "id": row.id,
+            "kind": row.kind,
+            "status": row.status,
+            "attempt": row.attempt,
+            "error_code": row.error_code,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
 @router.get("/tasks/{tid}")
 def task_status(tid:str, session:Session=Depends(db)):
     task=session.query(Task).filter_by(id=tid,owner_id=owner).first()

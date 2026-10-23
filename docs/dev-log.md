@@ -225,3 +225,11 @@
 - CI 增加 e2e job：安装后端/前端依赖 + `playwright install --with-deps chromium`，执行 `e2e/run_e2e.py`；E2E 脚本浏览器顺序改为 Chrome → Edge → bundled Chromium，Linux 无系统浏览器时用 CI 预装的 Chromium。
 - 验证：本机 E2E 仍 5/5（Chrome）；CI 配置未在本机实跑（需 push 触发，用户未授权 push）。
 - 遗留：任务抽屉、真实 Dify；CI E2E 首次运行结果需用户 push 后在 GitHub 确认。
+
+## Step 7 补充：任务抽屉（2026-10-23）
+
+- 状态：完成并提交；backend `pytest` **141 passed**；frontend `tsc`/`vitest`/`build` 全绿；E2E 5/5。
+- 做了什么：`GET /api/tasks?limit=` 返回最近任务（kind/status/attempt/error_code，不返回正文）；资料库页增加“任务记录”抽屉，展示上传提取/AI/PDF 任务状态；上传后自动刷新任务列表；新增 3 个文件/任务测试。
+- 决策：任务列表只给元数据，正文仍走文件提取接口；任务失败不阻断资料库主流程。
+- 验证：141 passed；E2E 5/5；列表响应无 text 字段（测试断言）。
+- 遗留：真实 Dify smoke（外部）；CI E2E 需 push 后确认。

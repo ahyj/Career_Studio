@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElDialog, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
 
 /** 资料库：上传 md/docx/pdf，查看提取状态与文本；正文不直接进列表响应。 */
 type FileRow = {
@@ -12,6 +12,7 @@ type FileRow = {
   text_status: string
   text_error: string | null
 }
+type TaskRow = { id: string; kind: string; status: string; attempt: number; error_code: string | null; created_at: string }
 
 const state = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
 const error = ref('')
@@ -23,6 +24,8 @@ const dialogVisible = ref(false)
 const dialogTitle = ref('')
 const dialogText = ref('')
 const dialogLoading = ref(false)
+const tasks = ref<TaskRow[]>([])
+const taskDrawer = ref(false)
 
 async function message(response: Response, fallback: string) {
   try {
@@ -30,6 +33,15 @@ async function message(response: Response, fallback: string) {
     return typeof body?.detail?.message === 'string' ? body.detail.message : fallback
   } catch {
     return fallback
+  }
+}
+
+async function loadTasks() {
+  try {
+    const response = await fetch('/api/tasks?limit=20')
+    if (response.ok) tasks.value = await response.json()
+  } catch {
+    // 任务列表是辅助信息，失败不打断资料库主流程。
   }
 }
 
@@ -61,6 +73,7 @@ async function upload(file: File) {
     if (!response.ok) throw new Error(await message(response, '上传失败，请检查文件类型与大小'))
     notice.value = `已上传「${file.name}」，提取状态见列表`
     await load()
+    await loadTasks()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '上传失败'
   } finally {
@@ -112,7 +125,25 @@ function textLabel(status: string) {
   return { succeeded: '已提取', failed: '提取失败', pending: '待提取' }[status] || status
 }
 
-onMounted(load)
+function kindLabel(kind: string) {
+  return { extract_file: '文件提取', ai_run: 'AI 运行', document_render: 'PDF 渲染' }[kind] || kind
+}
+
+function statusType(status: string) {
+  if (status === 'succeeded') return 'success' as const
+  if (status === 'failed' || status === 'cancelled') return 'danger' as const
+  if (status === 'running') return 'warning' as const
+  return 'info' as const
+}
+
+function statusLabel(status: string) {
+  return { queued: '排队中', running: '运行中', succeeded: '成功', failed: '失败', cancelled: '已取消' }[status] || status
+}
+
+onMounted(() => {
+  void load()
+  void loadTasks()
+})
 </script>
 
 <template>
@@ -132,7 +163,10 @@ onMounted(load)
         <p>单个文件 ≤ 10 MB；扩展名、MIME 与文件结构都会校验。</p>
       </div>
       <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf" @change="onPick" />
-      <el-button type="primary" :loading="uploading" @click="input?.click()">选择文件</el-button>
+      <div class="upload-actions">
+        <el-button :disabled="!tasks.length" @click="taskDrawer = true">任务记录</el-button>
+        <el-button type="primary" :loading="uploading" @click="input?.click()">选择文件</el-button>
+      </div>
     </section>
 
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
@@ -159,6 +193,20 @@ onMounted(load)
       <el-skeleton v-if="dialogLoading" :rows="6" animated />
       <pre v-else class="text-body">{{ dialogText }}</pre>
     </el-dialog>
+
+    <el-drawer v-model="taskDrawer" title="最近任务" size="420px">
+      <p class="drawer-hint">上传提取、AI 运行、PDF 渲染共用任务系统；这里只展示状态，不展示正文。</p>
+      <el-empty v-if="!tasks.length" description="还没有任务记录。" />
+      <ul v-else class="task-list">
+        <li v-for="task in tasks" :key="task.id">
+          <div>
+            <strong>{{ kindLabel(task.kind) }}</strong>
+            <small>{{ formatDate(task.created_at) }} · 尝试 {{ task.attempt }}{{ task.error_code ? ` · ${task.error_code}` : '' }}</small>
+          </div>
+          <el-tag :type="statusType(task.status)" effect="plain" size="small">{{ statusLabel(task.status) }}</el-tag>
+        </li>
+      </ul>
+    </el-drawer>
   </section>
 </template>
 
@@ -172,6 +220,12 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .upload-panel strong { color: #22302a; }
 .upload-panel p { margin: 4px 0 0; color: #7a8a80; font-size: 12.5px; }
 .hidden-input { display: none; }
+.upload-actions { display: flex; gap: 10px; }
+.drawer-hint { margin: 0 0 12px; color: #7a8a80; font-size: 12.5px; line-height: 1.6; }
+.task-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.task-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #e4eae5; border-radius: 8px; }
+.task-list strong { display: block; font-size: 13px; color: #22302a; }
+.task-list small { color: #7a8a80; font-size: 12px; }
 .notice { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eaf5ee; color: #1f5a42; font-size: 13px; }
 .file-list { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid #dbe3dc; }
 .file-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid #e4eae5; }
