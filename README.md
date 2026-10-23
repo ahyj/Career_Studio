@@ -66,7 +66,7 @@ pnpm dev
 3. 在 `.env` 配置应用密钥与版本；
 4. 回传应用名/版本/发布/评估状态（不要发密钥）。
 
-真实 smoke（需已填 `.env` 且 Dify 应用已发布/评估）：`cd backend; uv run python scripts/dify_smoke.py`。脚本使用临时库，不会碰开发数据。
+真实 smoke（需已填 `.env` 且 Dify 应用已发布/评估）：`cd backend; uv run python scripts/dify_smoke.py`。脚本使用临时库，不会碰开发数据；完成前 Step 4 不能宣称关闭。
 
 ## 测试
 
