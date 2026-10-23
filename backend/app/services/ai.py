@@ -265,7 +265,7 @@ def run_ai(db, owner, run_id, client=None):
         allowed_requirements = {item["id"] for item in preparation.scope.get("job", {}).get("requirements", [])}
         for index, candidate in enumerate(output.suggestions, start=1):
             status, violations = _guard(candidate, source)
-            if candidate.requirement_id and candidate.requirement_id not in allowed_requirements:
+            if candidate.requirement_id is not None and candidate.requirement_id not in allowed_requirements:
                 status, violations = "blocked", [{"code": "ai_fact_violation", "field": "requirement_id", "message": "岗位要求不在确认快照中", "severity": "high"}]
             if status != "passed":
                 pending.append((candidate, "blocked", violations))
@@ -319,7 +319,9 @@ def decide(db, owner, suggestion_id, decision, edited_text=None, fact_confirmed=
     if decision not in {"accepted", "modified", "rejected"}:
         raise ValueError("invalid_ai_decision")
     # 审计阻断优先于 none：blocked 是“内容有事实风险”的强结论，
-    # 先报 ai_blocked_by_audit 比只说“不能接受 none”信息量更大（§10.3 规则 12）。
+    # 先报 ai_blocked_by_audit 比只说“不能接受 none”信息量更大。
+    # 依据：docs/03 §5.4“audit_status=blocked 不能接受”、§10.3 规则 12、§10.4；
+    # docs/02 §12.4 要求确认/应用/状态变更校验当前状态，非法转换不得静默通过。
     if suggestion.audit_status == "blocked" and decision != "rejected":
         raise ValueError("ai_blocked_by_audit")
     # none 表示“信息不足/不建议改”，本身没有可接受或可修改的新文本；
@@ -346,6 +348,12 @@ def apply_suggestions(db, owner, version_id, suggestion_ids):
     if not source or len(set(suggestion_ids)) != len(suggestion_ids):
         raise ValueError("confirmed_version_required")
     suggestions = db.query(AISuggestion).join(AIRun).filter(AISuggestion.id.in_(suggestion_ids), AIRun.owner_id == owner, AIRun.status == "succeeded").all()
+    # 审计阻断优先于通用“不可应用”：blocked 是“内容有事实风险”的强结论，
+    # 先报 ai_blocked_by_audit 比 ai_suggestion_not_applicable 更能说明原因
+    # （docs/03 §5.4“blocked 不能接受”、§10.3 规则 12、§10.4）。
+    # 下面的通用过滤仍保留 blocked 判断作为纵深防御，其余不可应用条件不变。
+    if any(s.audit_status == "blocked" for s in suggestions):
+        raise ValueError("ai_blocked_by_audit")
     # 过滤 none 是纵深防御：正常路径已在 decide 拒绝接受 none，
     # 但历史数据或手工写库仍可能留下“已接受”的 none，若放行只会生成一个内容不变的空转 draft。
     if len(suggestions) != len(suggestion_ids) or any(s.decision not in {"accepted", "modified"} or s.audit_status == "blocked" or s.suggestion_type == "none" or (s.fact_adding and not s.fact_confirmed) or s.applied_version_id for s in suggestions):
@@ -375,7 +383,11 @@ def apply_suggestions(db, owner, version_id, suggestion_ids):
 
 
 def cancel_run(db, owner, run_id):
-    """取消排队运行或向活动 Worker 发出取消请求。"""
+    """取消排队运行或向活动 Worker 发出取消请求。
+
+    queued 取消是终态：必须同时写 finished_at 和 duration_ms，否则账本里会出现
+    “已结束但没有耗时”的运行，无法与 running/failed 区分（docs/02 §12.4 状态校验）。
+    """
     run = db.query(AIRun).filter_by(id=run_id, owner_id=owner).first()
     if not run:
         raise ValueError("ai_run_not_found")
@@ -383,6 +395,14 @@ def cancel_run(db, owner, run_id):
     if run.status == "queued":
         run.status = task.status = "cancelled"
         run.error_code = task.error_code = "ai_cancelled"
+        finished = now()
+        # SQLite 读出的 created_at 可能是 naive，按 UTC 解释后再算毫秒差；缺失时只写 finished_at。
+        created = run.created_at
+        if created is not None:
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            run.duration_ms = max(0, int((finished - created).total_seconds() * 1000))
+        run.finished_at = finished
     elif run.status == "running":
         task.cancel_requested = True
     else:

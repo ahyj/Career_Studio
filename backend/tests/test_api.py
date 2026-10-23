@@ -265,7 +265,10 @@ def test_ai_failed_run_retry_uses_new_run_and_preserves_old_ledger():
     # 后续 run_once 可能先领取它，导致断言落到错误运行。
     # 移除条件：测试改为每个用例独立数据库/事务，或 run_once 支持按 run_id 限定。
     with SessionLocal() as session:
-        cancel_run(session, "local-owner", retry_id)
+        cancelled = cancel_run(session, "local-owner", retry_id)
+        # queued 取消是终态，账本必须同时有结束时间与耗时，不能只改状态。
+        assert cancelled.finished_at is not None
+        assert cancelled.duration_ms is not None and cancelled.duration_ms >= 0
     assert client.get(f"/api/ai/runs/{retry_id}").json()["status"] == "cancelled"
 
 def test_ai_none_suggestion_cannot_be_accepted_or_applied():
@@ -308,15 +311,19 @@ def test_ai_none_from_mock_output_reaches_ledger_and_blocks_accept():
     resume=client.post("/api/resumes",json={"title":"None data link"}).json(); version=resume["versions"][0]
     saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
         {"item_type":"project","data":{"text":"保留原文"}},
+        {"item_type":"project","data":{"text":"第二条原文"}},
     ]}).json()
     client.post(f"/api/resume-versions/{version['id']}/confirm")
-    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved["items"][0]["id"]],"confirmed":True}).json()
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[item["id"] for item in saved["items"]],"confirmed":True}).json()
     run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
     # 直接执行本次 run，避免 run_once 领取共享临时库中其他 queued 任务。
     with SessionLocal() as session:
         run_ai(session,"local-owner",run["id"],client=MockDifyClient(none_first_item=True))
     detail=client.get(f"/api/ai/runs/{run['id']}").json()
     assert detail["status"]=="succeeded"
+    # 两条选中条目时 none_first_item 只改第一条，类型顺序必须是 [none, rewrite]，
+    # 防止实现把 none 误扩散到所有建议或丢掉后续建议。
+    assert [suggestion["suggestion_type"] for suggestion in detail["suggestions"]]==["none","rewrite"]
     target=detail["suggestions"][0]
     assert target["suggestion_type"]=="none"
     # 这条 DB 断言守住 services/ai.py 的落库赋值：漏写 suggestion_type 会退回模型默认 rewrite。
@@ -345,6 +352,36 @@ def test_ai_blocked_none_reports_audit_block_before_none():
     accepted=client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"accepted"})
     assert accepted.status_code==400 and accepted.json()["detail"]["code"]=="ai_blocked_by_audit"
     assert client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"rejected"}).status_code==200
+    # 拒绝是唯一可落库的决定，账本必须留下 rejected，而不是只在内存里改过。
+    with SessionLocal() as session:
+        assert session.get(AISuggestion,target["id"]).decision=="rejected"
+
+
+def test_ai_apply_blocked_suggestion_reports_audit_block():
+    """场景：手工把审计阻断建议置 accepted 后 apply；预期 400 ai_blocked_by_audit，正常集合仍 200。"""
+    resume=client.post("/api/resumes",json={"title":"Apply blocked"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
+        {"item_type":"project","data":{"text":"第一条事实"}},
+        {"item_type":"project","data":{"text":"第二条事实"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[item["id"] for item in saved["items"]],"confirmed":True}).json()
+    run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
+    with SessionLocal() as session:
+        run_ai(session,"local-owner",run["id"],client=MockDifyClient())
+    detail=client.get(f"/api/ai/runs/{run['id']}").json()
+    blocked, normal = detail["suggestions"][0], detail["suggestions"][1]
+    # 绕过 decide 直接写库，模拟历史数据/手工改库留下的“已接受 blocked”：
+    # 正常路径已由 decide 拦住，这里专门验证 apply 侧的第二道闸。
+    with SessionLocal() as session:
+        row=session.get(AISuggestion,blocked["id"])
+        row.audit_status="blocked"; row.decision="accepted"; session.commit()
+    response=client.post("/api/ai/apply",json={"version_id":version["id"],"suggestion_ids":[blocked["id"]]})
+    assert response.status_code==400 and response.json()["detail"]["code"]=="ai_blocked_by_audit"
+    # 同一运行中未被阻断的建议仍可应用，证明新错误码只拦截 blocked 子集。
+    assert client.post(f"/api/ai/suggestions/{normal['id']}/decision",json={"decision":"accepted"}).status_code==200
+    draft=client.post("/api/ai/apply",json={"version_id":version["id"],"suggestion_ids":[normal["id"]]})
+    assert draft.status_code==200 and draft.json()["status"]=="draft"
 
 
 def _ai_candidate(**overrides):

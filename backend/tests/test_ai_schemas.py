@@ -108,6 +108,22 @@ def test_audit_violation_normalizes_empty_value_to_none():
     assert violation.value is None
 
 
+def test_audit_violation_normalizes_whitespace_value_to_none():
+    """场景：value 为纯空白；预期等价于没有具体片段，归一化为 None。"""
+    violation = AuditViolation.model_validate(
+        {"code": "number_not_in_source", "field": "after", "value": "   ", "message": "空白片段", "severity": "high"}
+    )
+    assert violation.value is None
+
+
+def test_audit_violation_keeps_non_blank_value_as_is():
+    """场景：value 带首尾空格；预期原样保留，不做 strip。"""
+    violation = AuditViolation.model_validate(
+        {"code": "number_not_in_source", "field": "after", "value": " 40% ", "message": "片段", "severity": "high"}
+    )
+    assert violation.value == " 40% "
+
+
 def test_audit_violation_accepts_value_at_max_length():
     """场景：value 恰为 200 字符上限；预期通过，边界不能被提前拒绝。"""
     violation = AuditViolation.model_validate(
@@ -120,6 +136,44 @@ def test_suggestion_question_normalizes_empty_rationale_to_none():
     """场景：问题显式给出 rationale=""；预期归一化为 None，不再抛错。"""
     question = SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": ""})
     assert question.rationale is None
+
+
+def test_suggestion_question_normalizes_whitespace_rationale_to_none():
+    """场景：rationale 为纯空白；预期等价于未提供，归一化为 None。"""
+    question = SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": "   "})
+    assert question.rationale is None
+
+
+def test_suggestion_question_keeps_non_blank_rationale_as_is():
+    """场景：rationale 带首尾空格；预期原样保留，不做 strip。"""
+    question = SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": " 需要确认规模 "})
+    assert question.rationale == " 需要确认规模 "
+
+
+def test_suggestion_question_accepts_rationale_at_max_length():
+    """场景：rationale 恰为 1000 字符上限；预期通过，边界不能被提前拒绝。"""
+    question = SuggestionQuestion.model_validate({"question": "边界问题", "rationale": "x" * 1000})
+    assert len(question.rationale) == 1000
+
+
+def test_suggestion_question_normalizes_blank_requirement_id_to_none():
+    """场景：questions 显式给出 requirement_id="" 或纯空白；预期归一化为 None。"""
+    for blank in ("", "   "):
+        question = SuggestionQuestion.model_validate({"question": "补充说明？", "requirement_id": blank})
+        assert question.requirement_id is None
+
+
+def test_suggestion_out_normalizes_blank_requirement_id_to_none():
+    """场景：建议的 requirement_id="" 或纯空白；预期归一化为 None，与 value/rationale 一致。"""
+    for blank in ("", "   "):
+        suggestion = SuggestionOut.model_validate(_suggestion(requirement_id=blank))
+        assert suggestion.requirement_id is None
+
+
+def test_suggestion_out_keeps_non_blank_requirement_id():
+    """场景：requirement_id 有实际值；预期原样保留，不被归一化误伤。"""
+    suggestion = SuggestionOut.model_validate(_suggestion(requirement_id="req_03"))
+    assert suggestion.requirement_id == "req_03"
 
 
 def test_suggestion_question_rejects_too_long_rationale():

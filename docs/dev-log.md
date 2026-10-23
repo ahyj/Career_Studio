@@ -155,3 +155,10 @@
 - 做了什么：`_guard` 增加空/纯空白 `after_text` 阻断（`ai_fact_violation`）；新增 ASCII **实体候选**启发式（含词内 `+#.`、全大写、词内大写、非句首首字母大写；普通英文小写词不作为实体）；allowed = `before_text` + `evidence_ids` 条目 data 的递归字符串，**JD 不计入**；别名 `js/ts/py/postgres` 归一；规则 7 改为按去重 `item_id` 计数；8 个新测试（空 after、英文改写不误伤、Kubernetes 阻断、嵌套 evidence 放行、别名额、规则 7 三例）+ 端到端 blocked→accept 400。
 - 验证：109 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端/docs 改动。
 - 已知限制（A6 兜底）：中文实体、句首大写新专有名词、全小写新词元可能漏检；CI 的 Mock A6 恒 `passed`，真实 A6 语义未验证；实体守卫是纵深防御，不是唯一防线。
+
+## P1-6b3：AI 应用/可选字段/账本收口（2026-10-23）
+
+- 状态：完成并提交；**Lead 自检 PASS**（118 passed ×2、Schema 探针符合预期、compileall、开发库未变）。原 verifier/reviewer 两次 subagent 中途失败，改由 Lead 逐行复核 5 文件 diff。
+- 做了什么：`apply_suggestions()` 在通用不可应用错误前先报 `ai_blocked_by_audit`；可选 string（`requirement_id` 等）空串/纯空白归一化为 `None`，白名单判断改 `is not None`；`value`/`rationale` 纯空白→`None`；`SuggestionQuestion` 按 §5.4 补可选 `requirement_id`；`cancel_run` 对 queued 运行写 `finished_at` 与 `duration_ms`；`tests/conftest.py` autouse 清理残留 queued 运行/任务；补强断言（blocked+none 的 DB 决定、none 类型序列、rationale 1000 边界）；修正两处注释。
+- 验证：118 passed ×2；Schema 探针（空串/空白/非空/1000 边界）；compileall exit 0；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
+- 遗留（P2，未扩范围）：apply 同时含 blocked 与不存在 ID 时先报 blocked（未定义优先级）；`SuggestionQuestion.requirement_id` 尚未写进 `infra/dify` 契约/prompt；纯空白超长会先归一化为 None（绕过 max_length，无落库风险）；conftest 清理可能掩盖“用例忘记清理”的泄漏；`serialize_ai_run` 未返回 `requirement_id`；前端缺 `ai_blocked_by_audit` 文案映射。

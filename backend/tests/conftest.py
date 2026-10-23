@@ -74,3 +74,32 @@ def migrated_database():
         yield
     finally:
         _cleanup()
+
+
+@pytest.fixture(autouse=True)
+def _cancel_residual_ai_runs():
+    """用例结束后取消残留的 queued AI 运行/任务，避免共享临时库跨用例污染。
+
+    背景：所有用例共用一个临时 SQLite 库（见文件头）。上一用例留下的 queued AIRun
+    会被下一用例的 run_once() 优先领取，断言就会落到错误运行上。
+    这里只清理 queued 状态，不碰 running/succeeded/failed 账本，也不影响用例内部断言。
+    移除条件：测试改为每个用例独立数据库/事务，或 run_once 支持按 run_id 限定。
+    """
+    yield
+    from app.db.session import SessionLocal
+    from app.models import AIRun, Task
+    from app.services.ai import cancel_run
+
+    with SessionLocal() as session:
+        queued_runs = [(run.owner_id, run.id) for run in session.query(AIRun).filter_by(status="queued").all()]
+        for owner, run_id in queued_runs:
+            try:
+                cancel_run(session, owner, run_id)
+            except (ValueError, AttributeError):
+                # 运行在读取后已被其他路径处理、或任务行缺失时忽略；清理不能反过来弄挂用例。
+                session.rollback()
+        # 兜底：没有对应 AIRun 的 queued ai_run 任务同样不能留给下一个用例。
+        session.query(Task).filter_by(status="queued", kind="ai_run").update(
+            {"status": "cancelled", "error_code": "ai_cancelled"}, synchronize_session=False
+        )
+        session.commit()

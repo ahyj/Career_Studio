@@ -9,6 +9,15 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+def _blank_to_none(value):
+    """把空串/纯空白归一化为 None；非空字符串原样返回，不 strip 用户文本。
+
+    用于 §10.2 中“可选 string”字段：空串或纯空白等价于未提供，
+    避免下游把 "" 当成有效 ID/片段；非空值保留原始空格，不做二次加工。
+    """
+    return None if isinstance(value, str) and not value.strip() else value
+
+
 class PreparationIn(BaseModel):
     """声明用户选择的简历条目，并记录发送前确认。"""
 
@@ -52,31 +61,43 @@ class SuggestionOut(BaseModel):
     risk_level: Literal["low", "medium", "high"]
     fact_adding: bool
 
+    @field_validator("requirement_id", mode="before")
+    @classmethod
+    def _blank_requirement_id_to_none(cls, value):
+        """空串/纯空白等价于未关联岗位要求；非空 ID 原样保留（§10.2 可选 string）。"""
+        return _blank_to_none(value)
+
 
 class SuggestionOutput(BaseModel):
     """WF-04 输出集合；问题和无法建议项保留结构化结果。"""
 
     model_config = ConfigDict(extra="forbid")
     suggestions: list[SuggestionOut] = Field(default_factory=list)
+    # §10.2 只定义 questions 为 object 数组、未定义其字段；
+    # 具体字段按 §5.4 示例补齐，见 SuggestionQuestion 的可选字段说明。
     questions: list["SuggestionQuestion"] = Field(default_factory=list)
     no_suggestion: list["NoSuggestion"] = Field(default_factory=list)
 
 
 class SuggestionQuestion(BaseModel):
-    """需要用户补充的事实问题。"""
+    """需要用户补充的事实问题。
+
+    §10.2 只定义 questions 为 object 数组、未定义其字段；这里按 §5.4 示例
+    保留 requirement_id（关联的岗位要求），item_id/rationale 均可选。
+    """
 
     model_config = ConfigDict(extra="forbid")
     item_id: str | None = None
+    requirement_id: str | None = None
     question: str = Field(min_length=1, max_length=1000)
-    # §10.2 未定义 questions 属性；按 §5.4 示例放松 rationale，requirement_id 差异另记。
-    # 可选但空串等价于未提供：给了 rationale 就必须是能解释提问理由的非空文本。
+    # §5.4 示例无 rationale；可选但空串/纯空白等价于未提供，非空文本保留原值。
     rationale: str | None = Field(default=None, min_length=1, max_length=1000)
 
-    @field_validator("rationale", mode="before")
+    @field_validator("requirement_id", "rationale", mode="before")
     @classmethod
-    def _empty_rationale_to_none(cls, value):
-        """把空串归一化为 None，符合 §10.2“可选 string”的语义。"""
-        return None if value == "" else value
+    def _blank_fields_to_none(cls, value):
+        """把空串/纯空白归一化为 None；非空文本原样保留，符合可选 string 语义。"""
+        return _blank_to_none(value)
 
 
 class NoSuggestion(BaseModel):
@@ -86,6 +107,12 @@ class NoSuggestion(BaseModel):
     requirement_id: str | None = None
     reason: str = Field(min_length=1, max_length=1000)
 
+    @field_validator("requirement_id", mode="before")
+    @classmethod
+    def _blank_requirement_id_to_none(cls, value):
+        """空串/纯空白等价于未关联岗位要求；非空 ID 原样保留。"""
+        return _blank_to_none(value)
+
 
 class AuditViolation(BaseModel):
     """A6 单条违规摘要，不保存模型正文。"""
@@ -94,14 +121,15 @@ class AuditViolation(BaseModel):
     code: str = Field(min_length=1, max_length=80)
     field: str = Field(min_length=1, max_length=100)
     # §10.2 中 value 是可选 string，只记录触发违规的片段；§8.7 示例 value="40%"。
-    # 空串等价于没有具体片段，统一归一化为 None；超过 200 字符仍按非法输入拒绝。
+    # 空串或纯空白等价于没有具体片段，统一归一化为 None；非空片段原样保留，
+    # 超过 200 字符仍按非法输入拒绝。
     value: str | None = Field(default=None, min_length=1, max_length=200)
 
     @field_validator("value", mode="before")
     @classmethod
     def _empty_value_to_none(cls, value):
-        """把空串归一化为 None，避免审计记录出现无法定位问题的空字段。"""
-        return None if value == "" else value
+        """把空串/纯空白归一化为 None，避免审计记录出现无法定位问题的空字段。"""
+        return _blank_to_none(value)
     message: str = Field(min_length=1, max_length=500)
     severity: Literal["low", "medium", "high"]
 
