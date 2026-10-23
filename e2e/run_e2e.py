@@ -116,7 +116,8 @@ def browser_channel(playwright):
             return playwright.chromium.launch(headless=True, channel=channel), channel
         except Exception:
             continue
-    raise RuntimeError("未找到系统 Chrome/Edge")
+    # Linux CI 没有系统 Chrome/Edge，但可预装 Playwright Chromium。
+    return playwright.chromium.launch(headless=True), "bundled-chromium"
 
 
 def main() -> int:

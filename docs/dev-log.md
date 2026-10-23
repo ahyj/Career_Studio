@@ -219,3 +219,9 @@
 - 决策：options 只覆盖正文字号/页边距，不改模板结构；非法值静默回落而不是 400，保证渲染任务稳定；页数超限只提示不阻断（docs/02 §11.4）。
 - 验证：140 passed；E2E 5/5；预览/正式 PDF 使用同一 options 路径。
 - 遗留：主题色/模块顺序 options 未做；任务抽屉、CI E2E、真实 Dify 仍未完成。
+
+## CI/交付补充：E2E 进入 CI、Playwright Chromium 回退（2026-10-23）
+
+- CI 增加 e2e job：安装后端/前端依赖 + `playwright install --with-deps chromium`，执行 `e2e/run_e2e.py`；E2E 脚本浏览器顺序改为 Chrome → Edge → bundled Chromium，Linux 无系统浏览器时用 CI 预装的 Chromium。
+- 验证：本机 E2E 仍 5/5（Chrome）；CI 配置未在本机实跑（需 push 触发，用户未授权 push）。
+- 遗留：任务抽屉、真实 Dify；CI E2E 首次运行结果需用户 push 后在 GitHub 确认。
