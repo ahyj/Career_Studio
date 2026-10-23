@@ -63,7 +63,7 @@ class MockDifyClient:
                 field = next((key for key, value in item["data"].items() if isinstance(value, str)), None)
                 if field:
                     value = item["data"][field]
-                    suggestions.append({"item_id": item["id"], "field": field, "before_text": value, "after_text": value, "rationale": "Mock 示例保留原文，供审核流程演示。", "evidence_ids": [item["id"]], "risk_level": "low", "fact_adding": False})
+                    suggestions.append({"item_id": item["id"], "field": field, "suggestion_type": "rewrite", "before_text": value, "after_text": value, "rationale": "Mock 示例保留原文，供审核流程演示。", "evidence_ids": [item["id"]], "risk_level": "low", "fact_adding": False})
             return {"suggestions": suggestions, "questions": [], "no_suggestion": []}
         if workflow == "fact_audit_v1":
             return {"status": "passed", "violations": []}

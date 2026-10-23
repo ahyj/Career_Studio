@@ -261,6 +261,41 @@ def test_ai_failed_run_retry_uses_new_run_and_preserves_old_ledger():
     assert retried["id"] != run["id"] and retried["status"] == "queued"
     assert client.get(f"/api/ai/runs/{run['id']}").json()["status"] == "failed"
 
+def test_ai_none_suggestion_cannot_be_accepted_or_applied():
+    """场景：Mock 运行后把一条建议改成 none；预期接受 400、应用 400、只能拒绝，GET 返回 suggestion_type。"""
+    resume=client.post("/api/resumes",json={"title":"None review"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
+        {"item_type":"project","data":{"text":"第一条事实"}},
+        {"item_type":"project","data":{"text":"第二条事实"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[item["id"] for item in saved["items"]],"confirmed":True}).json()
+    run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
+    # 直接执行本次 run：前面的重试用例会留下 queued 任务，run_once 可能先领取到它。
+    with SessionLocal() as session:
+        run_ai(session,"local-owner",run["id"],client=MockDifyClient())
+    detail=client.get(f"/api/ai/runs/{run['id']}").json()
+    # 前端后续要按 suggestion_type 识别 none，账本必须显式返回该字段。
+    assert all("suggestion_type" in suggestion for suggestion in detail["suggestions"])
+    target, other = detail["suggestions"][0], detail["suggestions"][1]
+    with SessionLocal() as session:
+        session.get(AISuggestion,target["id"]).suggestion_type="none"
+        session.commit()
+    accepted=client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"accepted"})
+    assert accepted.status_code==400 and accepted.json()["detail"]["code"]=="ai_none_not_acceptable"
+    # apply 的 none 过滤是纵深防御：正常 decide 已挡住接受，这里直接写库模拟“历史遗留的已接受 none”。
+    with SessionLocal() as session:
+        session.get(AISuggestion,target["id"]).decision="accepted"
+        session.commit()
+    blocked=client.post("/api/ai/apply",json={"version_id":version["id"],"suggestion_ids":[target["id"]]})
+    assert blocked.status_code==400 and blocked.json()["detail"]["code"]=="ai_suggestion_not_applicable"
+    with SessionLocal() as session:
+        session.get(AISuggestion,target["id"]).decision=None
+        session.commit()
+    assert client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"rejected"}).status_code==200
+    # 守卫只作用于 none 那条，其他建议仍可正常接受。
+    assert client.post(f"/api/ai/suggestions/{other['id']}/decision",json={"decision":"accepted"}).status_code==200
+
 def test_upload_sanitizes_path_traversal_filename():
     """场景：x-filename 带多层 Windows/Unix 路径穿越；预期 200、存储键纯随机、只新增预期文件。"""
     storage_root=settings.storage_dir

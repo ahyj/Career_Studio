@@ -1,14 +1,14 @@
 """AI 契约 Schema 的纯校验测试。
 
 只验证 Pydantic 模型本身，不启动 FastAPI、不建库、不调用 Dify：
-- 覆盖 docs/03 §10.2 与 §5.4/§8.7 对齐的三处改动（suggestion_type 含 none、
-  AuditViolation.value 可选、SuggestionQuestion.rationale 可选）；
+- 覆盖 docs/03 §10.2 与 §5.4/§8.7 对齐的改动（suggestion_type 必填且含 none、
+  AuditViolation.value 可选但拒空串、SuggestionQuestion.rationale 可选但拒空串）；
 - 同时守住 extra="forbid"、长度上限和必填字段不被放松。
 """
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.ai import AuditViolation, SuggestionOut, SuggestionQuestion
+from app.schemas.ai import AuditOutput, AuditViolation, SuggestionOut, SuggestionQuestion
 
 
 def _suggestion(**overrides):
@@ -82,3 +82,53 @@ def test_suggestion_out_rejects_missing_required_field():
     data.pop("risk_level")
     with pytest.raises(ValidationError):
         SuggestionOut.model_validate(data)
+
+
+def test_suggestion_out_rejects_missing_suggestion_type():
+    """场景：模型输出漏掉 suggestion_type；预期拒绝，不能默认成 rewrite 静默放行。"""
+    data = _suggestion()
+    data.pop("suggestion_type")
+    with pytest.raises(ValidationError):
+        SuggestionOut.model_validate(data)
+
+
+def test_audit_violation_without_value_is_accepted():
+    """场景：A6 违规不提供 value（§10.2 中 value 可选）；预期可解析且 value 为 None。"""
+    violation = AuditViolation.model_validate(
+        {"code": "number_not_in_source", "field": "after", "message": "原文未出现数字", "severity": "high"}
+    )
+    assert violation.value is None
+
+
+def test_audit_violation_rejects_empty_value():
+    """场景：value 给了空串；预期按 min_length=1 拒绝，空串不等于省略。"""
+    with pytest.raises(ValidationError):
+        AuditViolation.model_validate(
+            {"code": "number_not_in_source", "field": "after", "value": "", "message": "空片段", "severity": "high"}
+        )
+
+
+def test_audit_violation_accepts_value_at_max_length():
+    """场景：value 恰为 200 字符上限；预期通过，边界不能被提前拒绝。"""
+    violation = AuditViolation.model_validate(
+        {"code": "number_not_in_source", "field": "after", "value": "x" * 200, "message": "边界值", "severity": "high"}
+    )
+    assert len(violation.value) == 200
+
+
+def test_suggestion_question_rejects_empty_rationale():
+    """场景：问题显式给出 rationale=""；预期拒绝，可选字段也不接受空串。"""
+    with pytest.raises(ValidationError):
+        SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": ""})
+
+
+def test_suggestion_question_rejects_unknown_field():
+    """场景：问题对象带未定义字段；预期 extra="forbid" 拒绝，守住文件头声明的严格 Schema。"""
+    with pytest.raises(ValidationError):
+        SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "extra": 1})
+
+
+def test_audit_output_rejects_unknown_field():
+    """场景：审计输出顶层带未定义字段；预期 extra="forbid" 拒绝。"""
+    with pytest.raises(ValidationError):
+        AuditOutput.model_validate({"status": "passed", "violations": [], "extra": 1})

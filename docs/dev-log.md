@@ -96,3 +96,11 @@
 - 做了什么：`SuggestionOut.suggestion_type` 增加 `"none"`；`AuditViolation` 增加可选 `value`（max 200）；`SuggestionQuestion.rationale` 改为可选（max 1000）；其余字段/`extra=forbid`/长度上限不变；新增 8 个纯 Schema 单测；调用方（services/ai.py、前端）无需适配。
 - 验证：锁定环境 `pytest` 29 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
 - 遗留/差异：§5.4 的 questions 示例用 `requirement_id`，后端 `SuggestionQuestion` 用 `item_id`（本次未动，记 P2）；§10.2 required 未含 `severity` 而后端必填（fail-closed 方向，保留）；`suggestion_type="none"` 的服务层业务处理未定义（当前按普通建议处理，是否应自动归入 no_suggestion 另开任务）；确定性实体守卫仍缺（P1-7）。
+
+## P1-6b：AI 守卫补强（2026-10-23）
+
+- 状态：完成并提交；verifier PASS（37 passed ×2、独立 Schema 探针 12/12、业务探针 6/6）。
+- 做了什么：`suggestion_type` 改为必填（去默认 rewrite）；`AuditViolation.value`、`SuggestionQuestion.rationale` 可选但拒绝空串（min_length=1）；Mock 补 `suggestion_type`；`decide()` 对 none 只允许 rejected（`ai_none_not_acceptable`）；`apply_suggestions()` 排除 none（`ai_suggestion_not_applicable`）；`serialize_ai_run` 返回 `suggestion_type`；新增 7 个 Schema 测试 + 1 个 API 端到端用例。
+- 决策：none 表示“不建议改”，必须显式拒绝，不能接受/应用，避免生成空转 draft；`suggestion_type` 不允许默认 rewrite，避免漏字段被静默当改写；错误码优先 none 而非 blocked（同为 400，语义可接受）。
+- 验证：pytest 37 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
+- 风险：生产 Dify workflow 必须显式输出 `suggestion_type`，可选字段不能用空串，否则整次运行 fail-closed 为 `ai_schema_error`（Dify 资产 v3 契约已按此写）；历史无类型行按 DB 默认 rewrite 处理，不享受 none 守卫。

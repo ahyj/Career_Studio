@@ -294,7 +294,7 @@ def serialize_ai_run(session, run):
         "questions": run.questions,
         "no_suggestion": run.no_suggestion,
         "steps": [{"step_no": step.step_no, "step": step.step, "workflow_version": step.workflow_version, "status": step.status, "duration_ms": step.duration_ms, "error_code": step.error_code} for step in steps],
-        "suggestions": [{"id": s.id, "item_id": s.item_id, "field": s.field, "before": s.before_text, "after": s.after_text, "rationale": s.rationale, "evidence_ids": s.evidence_ids, "risk": s.risk, "fact_adding": s.fact_adding, "audit_status": s.audit_status, "audit_report": s.audit_report, "decision": s.decision, "edited_text": s.edited_text, "fact_confirmed": s.fact_confirmed, "applied_version_id": s.applied_version_id} for s in suggestions],
+        "suggestions": [{"id": s.id, "item_id": s.item_id, "field": s.field, "suggestion_type": s.suggestion_type, "before": s.before_text, "after": s.after_text, "rationale": s.rationale, "evidence_ids": s.evidence_ids, "risk": s.risk, "fact_adding": s.fact_adding, "audit_status": s.audit_status, "audit_report": s.audit_report, "decision": s.decision, "edited_text": s.edited_text, "fact_confirmed": s.fact_confirmed, "applied_version_id": s.applied_version_id} for s in suggestions],
     }
 
 @router.get("/ai/runs/{run_id}")

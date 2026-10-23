@@ -42,7 +42,9 @@ class SuggestionOut(BaseModel):
     field: str = Field(min_length=1, max_length=100)
     requirement_id: str | None = None
     # §10.2 的 enum 含 none；§5.4 定义 none = 不建议改/信息不足，仍需结构化返回。
-    suggestion_type: Literal["rewrite", "add_fact", "reorder", "summary", "none"] = "rewrite"
+    # 必须显式给出：若保留默认值 rewrite，模型漏字段会被静默当成改写建议，
+    # 用户就无法识别“本来就不该改”的条目，也绕过了 none 的人工拒绝语义。
+    suggestion_type: Literal["rewrite", "add_fact", "reorder", "summary", "none"]
     before_text: str = Field(max_length=12000)
     after_text: str = Field(max_length=12000)
     rationale: str = Field(min_length=1, max_length=2000)
@@ -66,8 +68,11 @@ class SuggestionQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item_id: str | None = None
     question: str = Field(min_length=1, max_length=1000)
-    # §5.4 示例只含 requirement_id + question，§10.2 未定义 rationale，故改为可选。
-    rationale: str | None = Field(default=None, max_length=1000)
+    # §5.4 示例只含 requirement_id + question、没有 rationale，§10.2 也未定义该字段，
+    # 故本次只按 §10.2 放松 rationale 必填；§5.4 的 requirement_id 与后端 item_id
+    # 命名差异属遗留问题，本次不处理，避免一次改动同时动契约和字段语义。
+    # 可选不等于可空串：给了 rationale 就必须是能解释提问理由的非空文本。
+    rationale: str | None = Field(default=None, min_length=1, max_length=1000)
 
 
 class NoSuggestion(BaseModel):
@@ -85,7 +90,9 @@ class AuditViolation(BaseModel):
     code: str = Field(min_length=1, max_length=80)
     field: str = Field(min_length=1, max_length=100)
     # §10.2 中 value 可选，只记录触发违规的片段；§8.7 示例 value="40%"。
-    value: str | None = Field(default=None, max_length=200)
+    # 可选但拒绝空串：省略 value 表示“没有具体片段”，而 "" 是“给了片段却为空”，
+    # 后者既无法定位问题，也会让审计记录出现无意义字段，故按非法输入处理。
+    value: str | None = Field(default=None, min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=500)
     severity: Literal["low", "medium", "high"]
 
