@@ -1,4 +1,8 @@
-"""Step 4 的 AI 输入、输出和人工决定契约。"""
+"""Step 4 的 AI 输入、输出和人工决定契约。
+
+字段以 docs/03 §10.2 的 JSON Schema 为正式契约（用户 2026-10-23 确认）：
+§5.4、§8.7 与 §10.2 有差异时按 §10.2 冻结，避免同一契约出现两种写法。
+"""
 from typing import Literal
 from datetime import datetime
 
@@ -37,7 +41,8 @@ class SuggestionOut(BaseModel):
     item_id: str
     field: str = Field(min_length=1, max_length=100)
     requirement_id: str | None = None
-    suggestion_type: Literal["rewrite", "add_fact", "reorder", "summary"] = "rewrite"
+    # §10.2 的 enum 含 none；§5.4 定义 none = 不建议改/信息不足，仍需结构化返回。
+    suggestion_type: Literal["rewrite", "add_fact", "reorder", "summary", "none"] = "rewrite"
     before_text: str = Field(max_length=12000)
     after_text: str = Field(max_length=12000)
     rationale: str = Field(min_length=1, max_length=2000)
@@ -61,7 +66,8 @@ class SuggestionQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item_id: str | None = None
     question: str = Field(min_length=1, max_length=1000)
-    rationale: str = Field(min_length=1, max_length=1000)
+    # §5.4 示例只含 requirement_id + question，§10.2 未定义 rationale，故改为可选。
+    rationale: str | None = Field(default=None, max_length=1000)
 
 
 class NoSuggestion(BaseModel):
@@ -78,6 +84,8 @@ class AuditViolation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=1, max_length=80)
     field: str = Field(min_length=1, max_length=100)
+    # §10.2 中 value 可选，只记录触发违规的片段；§8.7 示例 value="40%"。
+    value: str | None = Field(default=None, max_length=200)
     message: str = Field(min_length=1, max_length=500)
     severity: Literal["low", "medium", "high"]
 

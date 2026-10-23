@@ -88,3 +88,11 @@
 - 决策：预览端点可被浏览器直接打开，不能依赖 iframe sandbox；`html.escape` 只是 Step 5 模板渲染前的止血，不引入 Jinja2、不改前端。
 - 验证：锁定环境 `pytest` 21 passed ×2；独立探针确认原始 `<script`/`<img`/可执行片段不出现、转义实体与中文保留、`visible=false` 条目不出现；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
 - 遗留 P2：预览未加 CSP/`nosniff`（Step 5 模板统一时补）；`str(data)` 是 Python repr 而非 JSON（展示问题，测试依赖该格式）；真实浏览器渲染/XSS 未做。
+
+## P1-6：AI Schema 按文档对齐（2026-10-23）
+
+- 状态：代码完成，verifier PASS（29 passed ×2、独立 Schema 探针 11/11）；待 reviewer 结论后提交。
+- 决策（用户 2026-10-23 裁决）：文档优先；以 docs/03 §10.2 为正式契约，§5.4/§8.7 视为流程示意；字段名保持 `before_text/after_text/risk_level`、`severity` 留在每条 violation 内、required 差异不扩大改动。
+- 做了什么：`SuggestionOut.suggestion_type` 增加 `"none"`；`AuditViolation` 增加可选 `value`（max 200）；`SuggestionQuestion.rationale` 改为可选（max 1000）；其余字段/`extra=forbid`/长度上限不变；新增 8 个纯 Schema 单测；调用方（services/ai.py、前端）无需适配。
+- 验证：锁定环境 `pytest` 29 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
+- 遗留/差异：§5.4 的 questions 示例用 `requirement_id`，后端 `SuggestionQuestion` 用 `item_id`（本次未动，记 P2）；§10.2 required 未含 `severity` 而后端必填（fail-closed 方向，保留）；`suggestion_type="none"` 的服务层业务处理未定义（当前按普通建议处理，是否应自动归入 no_suggestion 另开任务）；确定性实体守卫仍缺（P1-7）。
