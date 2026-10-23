@@ -6,11 +6,14 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.core.config import settings
-from app.models import File, FileText, Resume, ResumeVersion, Task
+from app.models import File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match
+from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
 from app.schemas.resume import ResumeCreate, ResumeOut, VersionOut
 from app.schemas.common import ItemIn
+from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.services.resumes import *
+from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 router=APIRouter(); owner=settings.owner_id
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
 @router.post("/files", response_model=FileOut)
@@ -67,6 +70,11 @@ def read(rid:str, session:Session=Depends(db)):
     r=get_resume(session,owner,rid)
     if not r: err("resume_not_found",404)
     return r
+
+@router.get("/resumes", response_model=list[ResumeOut])
+def read_resumes(session: Session = Depends(db)):
+    """列出当前所有者的简历，供岗位匹配选择版本。"""
+    return list_resumes(session, owner)
 @router.get("/resume-versions/{vid}/preview", response_class=HTMLResponse)
 def preview(vid:str, session:Session=Depends(db)):
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
@@ -90,3 +98,88 @@ def restore_route(vid:str,session:Session=Depends(db)):
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
     if not v: err("version_not_found",404)
     return restore(session,owner,v)
+
+@router.post("/jobs")
+def create_job(payload: JobCreate, session: Session = Depends(db)):
+    """创建岗位及其第一版可编辑 JD。"""
+    job = Job(owner_id=owner, title=payload.title)
+    version = JobVersion(owner_id=owner, number=1, title=payload.title, jd_text=payload.jd_text)
+    job.versions = [version]; session.add(job); session.commit(); session.refresh(job)
+    return {"id": job.id, "title": job.title, "versions": [{"id": version.id, "number": version.number, "status": version.status, "title": version.title, "jd_text": version.jd_text, "requirements": []}]}
+
+@router.get("/jobs")
+def read_jobs(session: Session = Depends(db)):
+    """列出当前所有者的岗位版本和要求，供岗位编辑与匹配选择。"""
+    return [{
+        "id": job.id,
+        "title": job.title,
+        "versions": [{
+            "id": version.id,
+            "number": version.number,
+            "status": version.status,
+            "title": version.title,
+            "jd_text": version.jd_text,
+            "requirements": [{
+                "id": requirement.id,
+                "category": requirement.category,
+                "text": requirement.text,
+                "weight": requirement.weight,
+                "required": requirement.required,
+                "source_quote": requirement.source_quote,
+                "source": requirement.source,
+                "position": requirement.position,
+            } for requirement in version.requirements],
+        } for version in job.versions],
+    } for job in list_jobs(session, owner)]
+
+@router.put("/job-versions/{vid}")
+def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(db)):
+    """更新草稿岗位的标题和原始 JD，确认版本拒绝修改。"""
+    try:
+        version = update_job_version(session, owner, vid, payload.title, payload.jd_text)
+    except ValueError as exc:
+        err(str(exc))
+    return {"id": version.id, "title": version.title, "jd_text": version.jd_text, "status": version.status}
+
+@router.put("/job-versions/{vid}/requirements")
+def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = Depends(db)):
+    """仅在 JD 版本仍为草稿时替换岗位要求。"""
+    version = session.query(JobVersion).filter_by(id=vid, owner_id=owner).first()
+    if not version: err("job_version_not_found", 404)
+    if version.status == "confirmed": err("confirmed_job_immutable")
+    if any(r.weight < 1 or not r.text.strip() for r in payload.requirements): err("invalid_requirement")
+    version.requirements.clear()
+    for item in payload.requirements:
+        version.requirements.append(JobRequirement(owner_id=owner, **item.model_dump()))
+    session.commit()
+    return {"id": version.id, "requirements": [{"id": r.id, "category": r.category, "text": r.text, "weight": r.weight, "required": r.required, "position": r.position} for r in version.requirements]}
+
+@router.post("/job-versions/{vid}/confirm")
+def confirm_job(vid: str, session: Session = Depends(db)):
+    """锁定非空要求列表，保证后续匹配使用已审核输入。"""
+    version = session.query(JobVersion).filter_by(id=vid, owner_id=owner).first()
+    if not version: err("job_version_not_found", 404)
+    if not version.requirements: err("job_has_no_requirements")
+    version.status = "confirmed"; version.confirmed_at = now(); session.commit()
+    return {"id": version.id, "status": version.status}
+
+@router.post("/matches")
+def match(payload: MatchCreate, session: Session = Depends(db)):
+    """创建新报告；相同输入的历史报告保持不变。"""
+    try:
+        result = create_match(session, owner, payload.resume_version_id, payload.job_version_id)
+    except ValueError as exc:
+        err(str(exc))
+    return serialize_match(session, result)
+
+@router.get("/matches")
+def match_history(job_version_id: str | None = None, resume_version_id: str | None = None, session: Session = Depends(db)):
+    """返回当前所有者的追加式匹配历史，可按岗位或简历版本筛选。"""
+    return list_matches(session, owner, job_version_id, resume_version_id)
+
+@router.get("/matches/{mid}")
+def match_report(mid: str, session: Session = Depends(db)):
+    """仅返回属于当前本地用户的匹配报告。"""
+    report = get_match(session, owner, mid)
+    if not report: err("match_not_found", 404)
+    return report

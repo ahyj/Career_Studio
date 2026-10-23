@@ -38,3 +38,29 @@ class ResumeVersion(Base):
 class ResumeItem(Base):
     __tablename__ = "resume_items"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); item_type: Mapped[str] = mapped_column(String(30)); data: Mapped[dict] = mapped_column(JSON); position: Mapped[int] = mapped_column(Integer, default=0); visible: Mapped[bool] = mapped_column(Boolean, default=True)
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    owner_id: Mapped[str] = mapped_column(String(64), index=True); title: Mapped[str] = mapped_column(String(200)); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    versions: Mapped[list["JobVersion"]] = relationship(cascade="all, delete-orphan", back_populates="job")
+
+class JobVersion(Base):
+    __tablename__ = "job_versions"
+    __table_args__ = (UniqueConstraint("job_id", "number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); number: Mapped[int] = mapped_column(Integer); status: Mapped[str] = mapped_column(String(20), default="draft"); title: Mapped[str] = mapped_column(String(200)); jd_text: Mapped[str] = mapped_column(Text, default=""); confirmed_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    job: Mapped[Job] = relationship(back_populates="versions"); requirements: Mapped[list["JobRequirement"]] = relationship(cascade="all, delete-orphan", order_by="JobRequirement.position")
+
+class JobRequirement(Base):
+    __tablename__ = "job_requirements"
+    __table_args__ = (UniqueConstraint("job_version_id", "position"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); job_version_id: Mapped[str] = mapped_column(ForeignKey("job_versions.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); category: Mapped[str] = mapped_column(String(30)); text: Mapped[str] = mapped_column(Text); weight: Mapped[int] = mapped_column(Integer, default=1); required: Mapped[bool] = mapped_column(Boolean, default=False); source_quote: Mapped[str|None] = mapped_column(Text, nullable=True); source: Mapped[str] = mapped_column(String(20), default="user"); position: Mapped[int] = mapped_column(Integer); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class Match(Base):
+    __tablename__ = "matches"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True); resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id"), index=True); job_version_id: Mapped[str] = mapped_column(ForeignKey("job_versions.id"), index=True); rule_version: Mapped[str] = mapped_column(String(40)); overall_score: Mapped[float|None] = mapped_column(nullable=True); weighted_coverage: Mapped[float] = mapped_column(default=0); evidence_coverage: Mapped[float] = mapped_column(default=0); required_coverage: Mapped[float] = mapped_column(default=0); hard_status: Mapped[str] = mapped_column(String(20)); confidence: Mapped[float] = mapped_column(default=0); summary: Mapped[dict] = mapped_column(JSON, default=dict); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    items: Mapped[list["MatchItem"]] = relationship(cascade="all, delete-orphan", order_by="MatchItem.created_at")
+
+class MatchItem(Base):
+    __tablename__ = "match_items"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"), index=True); requirement_id: Mapped[str] = mapped_column(ForeignKey("job_requirements.id"), index=True); status: Mapped[str] = mapped_column(String(30)); score: Mapped[float|None] = mapped_column(nullable=True); reason: Mapped[str] = mapped_column(Text); evidence: Mapped[list] = mapped_column(JSON, default=list); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
