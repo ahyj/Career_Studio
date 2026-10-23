@@ -20,6 +20,8 @@ const saveRetryable = ref(false)
 const saving = ref(false)
 const selectedVersionId = ref('')
 const confirmChecked = ref(false)
+const templateVersionId = ref('')
+const previewPages = ref<number | null>(null)
 let saveTimer: number | null = null
 const activeVersion = computed(() => resume.value?.versions.find((version) => version.id === selectedVersionId.value) || resume.value?.versions[0])
 
@@ -125,6 +127,32 @@ async function save() {
   }
 }
 
+/** 版式预览的页数来自真实 PDF 渲染；草稿还没确认，先不提示页数。 */
+async function refreshPageCount() {
+  const version = activeVersion.value
+  previewPages.value = null
+  if (!version || version.status !== 'confirmed' || !templateVersionId.value) return
+  try {
+    const response = await fetch(`/api/resume-versions/${version.id}/preview.pdf?template_version_id=${encodeURIComponent(templateVersionId.value)}`)
+    if (response.ok) previewPages.value = Number(response.headers.get('x-page-count') || 0)
+    await response.body?.cancel()
+  } catch {
+    previewPages.value = null
+  }
+}
+
+async function loadTemplates() {
+  try {
+    const response = await fetch('/api/templates')
+    if (!response.ok) return
+    const templates = await response.json()
+    templateVersionId.value = templates[0]?.version_id || ''
+    await refreshPageCount()
+  } catch {
+    // 页数是辅助信息，失败不阻断编辑。
+  }
+}
+
 async function confirmVersion() {
   const version = activeVersion.value
   if (!version || version.status === 'confirmed') return
@@ -171,7 +199,15 @@ watch(selectedVersionId, () => {
   saveError.value = ''
   saveNotice.value = ''
   saveRetryable.value = false
+  void refreshPageCount()
 })
+
+watch(
+  () => [activeVersion.value?.id, activeVersion.value?.status],
+  () => {
+    void refreshPageCount()
+  },
+)
 
 onBeforeUnmount(() => {
   if (saveTimer !== null) window.clearTimeout(saveTimer)
@@ -180,6 +216,7 @@ onBeforeUnmount(() => {
 onMounted(() => {
   const resumeId = typeof route.query.resume_id === 'string' ? route.query.resume_id : ''
   if (resumeId) void loadResume(resumeId, typeof route.query.version_id === 'string' ? route.query.version_id : undefined, typeof route.query.item_id === 'string' ? route.query.item_id : undefined)
+  void loadTemplates()
 })
 </script>
 
@@ -202,6 +239,7 @@ onMounted(() => {
       <label v-if="activeVersion.status === 'draft'">姓名<input v-model="name" @input="scheduleSave" /></label>
       <p v-else id="readonly-hint" class="subtle">已确认版本只读，不能保存或再次确认。需要修改时，请从历史版本恢复为新草稿。</p>
       <ul class="items"><li v-for="item in activeVersion.items" :id="`item-${item.id}`" :key="item.id"><strong>{{ item.item_type }}</strong><pre>{{ JSON.stringify(item.data, null, 2) }}</pre></li></ul>
+      <div class="preview-head"><h3>预览</h3><span v-if="previewPages !== null" class="page-count" role="status">约 {{ previewPages }} 页</span><span v-else-if="activeVersion.status === 'confirmed'" class="page-count">页数计算中…</span><span v-else class="page-count subtle-inline">确认后可查看页数</span></div>
       <iframe :src="`/api/resume-versions/${activeVersion.id}/preview`" sandbox="" title="简历预览"></iframe>
       <h3>历史版本</h3><ul><li v-for="version in resume.versions" :key="version.id">V{{ version.number }} · {{ version.status }} <button v-if="version.status === 'confirmed'" @click="restoreVersion(version.id)">恢复为草稿</button></li></ul>
     </div>
@@ -209,5 +247,5 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.resume-page{max-width:900px}.toolbar{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}.toolbar label,label{display:grid;gap:6px;color:#52645a}.toolbar-actions{display:flex;align-items:center;gap:12px}.confirm-check{display:flex!important;align-items:center;gap:6px;font-size:13px;color:#3f5147;white-space:nowrap}.confirm-check input{width:16px;height:16px}.save-status{min-width:56px;text-align:right;color:#28664f;font-size:13px}.toolbar select,input{padding:8px;border:1px solid #bdc9c0;border-radius:4px;font:inherit}.notice,.empty{padding:40px;background:#fff;border:1px dashed #bdc9c0;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice.inline{padding:12px 16px;margin:0 0 16px}.notice button{margin-left:8px}.subtle{color:#75847b}.items{display:grid;gap:10px;padding:0;list-style:none}.items li{padding:14px;background:#fff;border:1px solid #d8e0da;border-radius:6px;scroll-margin-top:24px}.items li:target{border-color:#28664f;box-shadow:0 0 0 3px #d8eee0}.items pre{white-space:pre-wrap;color:#52645a}button{padding:8px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}iframe{width:100%;height:480px;border:1px solid #d8e0da;margin-top:20px}
+.resume-page{max-width:900px}.toolbar{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}.toolbar label,label{display:grid;gap:6px;color:#52645a}.toolbar-actions{display:flex;align-items:center;gap:12px}.confirm-check{display:flex!important;align-items:center;gap:6px;font-size:13px;color:#3f5147;white-space:nowrap}.confirm-check input{width:16px;height:16px}.save-status{min-width:56px;text-align:right;color:#28664f;font-size:13px}.toolbar select,input{padding:8px;border:1px solid #bdc9c0;border-radius:4px;font:inherit}.notice,.empty{padding:40px;background:#fff;border:1px dashed #bdc9c0;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice.inline{padding:12px 16px;margin:0 0 16px}.notice button{margin-left:8px}.subtle{color:#75847b}.items{display:grid;gap:10px;padding:0;list-style:none}.items li{padding:14px;background:#fff;border:1px solid #d8e0da;border-radius:6px;scroll-margin-top:24px}.items li:target{border-color:#28664f;box-shadow:0 0 0 3px #d8eee0}.items pre{white-space:pre-wrap;color:#52645a}button{padding:8px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}iframe{width:100%;height:480px;border:1px solid #d8e0da;margin-top:20px}.preview-head{display:flex;align-items:baseline;gap:10px;margin-top:20px}.preview-head h3{margin:0}.preview-head iframe{margin-top:8px}.page-count{color:#28664f;font-size:13px}.subtle-inline{color:#7a8a80}
 </style>
