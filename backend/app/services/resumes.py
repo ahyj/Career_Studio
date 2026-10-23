@@ -6,11 +6,34 @@ from app.schemas.common import ItemIn
 def create_resume(db: Session, owner: str, title: str):
     r=Resume(owner_id=owner,title=title); v=ResumeVersion(resume_id=r.id,owner_id=owner,number=1,title=title); r.versions=[v]; db.add(r); db.commit(); db.refresh(r); return r
 def get_resume(db, owner, rid): return db.query(Resume).filter_by(id=rid,owner_id=owner).first()
-def save_items(db, owner, version, items: list[ItemIn]):
+def save_items(db, owner, version, revision: int, items: list[ItemIn]):
+    """整体替换草稿条目，并用 revision 做乐观锁。
+
+    为什么用 revision 而不是时间戳：时间戳受客户端时钟与序列化精度影响，同一毫秒内的
+    两次保存无法区分；revision 是服务端单调递增的整数，比较结果确定，也便于审计“第几次编辑”。
+    为什么冲突返回 409：请求本身格式合法，只是基于过期快照，属于并发冲突而非参数错误；
+    客户端应提示“内容已在别处更新”，让用户重新加载后再决定，而不是当成校验失败重试。
+    为什么整体替换：items 是编辑器里的完整快照，整体替换让保存结果只取决于本次请求，
+    不会残留旧条目或产生半更新；代价是 draft 条目 ID 每次重建；AI/证据只引用 confirmed
+    快照，不会在保存路径上取 ID。
+    并发保护：条件 UPDATE 同时过滤 revision=期望值 与 status='draft'，两个并发保存只有一个
+    能命中，已确认版本也不会被覆盖；rowcount=0 时回滚并重读状态，confirmed 返回
+    confirmed_version_immutable，否则返回 revision_conflict。不能先读后比再写，否则仍会互相覆盖。
+    """
     if version.status == "confirmed": raise ValueError("confirmed_version_immutable")
+    # status 也放进条件：防止“确认”与“保存”并发时越过不可变校验（TOCTOU）。
+    updated = (db.query(ResumeVersion)
+        .filter_by(id=version.id, owner_id=owner, revision=revision, status="draft")
+        .update({ResumeVersion.revision: ResumeVersion.revision + 1}, synchronize_session=False))
+    if not updated:
+        # 回滚让当前事务回到干净状态，再区分“并发改成了 confirmed”和“revision 过期”。
+        db.rollback()
+        current = db.query(ResumeVersion).filter_by(id=version.id, owner_id=owner).first()
+        if current and current.status == "confirmed":
+            raise ValueError("confirmed_version_immutable")
+        raise ValueError("revision_conflict")
     version.items.clear()
     for i in items: version.items.append(ResumeItem(owner_id=owner,item_type=i.item_type,data=i.data,position=i.position,visible=i.visible))
-    version.revision += 1
     db.commit(); db.refresh(version); return version
 def confirm(db, version):
     if version.status != "draft": raise ValueError("version_not_draft")

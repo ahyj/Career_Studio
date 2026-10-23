@@ -14,3 +14,5 @@
 | POST | `/api/resume-versions/{id}/restore` | 从历史创建新 draft |
 
 确认版本不可修改；恢复永远创建新版本。
+
+`PUT /api/resume-versions/{vid}/items` 保存 draft 条目：请求体 `{revision, items}`（`revision` 为 int 且 >=1；严格 Schema，多余字段 422 `validation_error`）；成功整体替换条目并 `revision+1`，响应含 `revision`；`revision` 不匹配返回 409 `revision_conflict`；`confirmed` 版本返回 400 `confirmed_version_immutable`（优先于 revision 校验）。

@@ -1,7 +1,9 @@
 from fastapi.testclient import TestClient
 from app.main import app
 from app.db.session import SessionLocal
-from app.models import AISuggestion, Task
+from app.models import AISuggestion, ResumeItem, ResumeVersion, Task
+from app.schemas.common import ItemIn
+from app.services.resumes import confirm as confirm_version, save_items
 from app.tasks.worker import claim, run_once
 from app.services.ai import decide, retry_run, run_ai
 from app.integrations.dify import DifyError, MockDifyClient
@@ -9,10 +11,74 @@ client=TestClient(app)
 def test_health(): assert client.get("/health").json()=={"status":"ok"}
 def test_resume_confirm_restore():
     r=client.post("/api/resumes",json={"title":"Main"}).json(); v=r["versions"][0]
-    assert client.put(f"/api/resume-versions/{v['id']}/items",json=[{"item_type":"basics","data":{"name":"A"}}]).status_code==200
+    saved=client.put(f"/api/resume-versions/{v['id']}/items",json={"revision":v["revision"],"items":[{"item_type":"basics","data":{"name":"A"}}]})
+    assert saved.status_code==200 and saved.json()["revision"]==2
     assert client.post(f"/api/resume-versions/{v['id']}/confirm").json()["status"]=="confirmed"
-    assert client.put(f"/api/resume-versions/{v['id']}/items",json=[]).status_code==400
+    # confirmed 版本即使带当前 revision 也必须 400 不可变，不能返回 409。
+    assert client.put(f"/api/resume-versions/{v['id']}/items",json={"revision":2,"items":[]}).status_code==400
+    # 已确认版本优先按不可变处理：即使 revision 过期也返回 400，而不是 409。
+    assert client.put(f"/api/resume-versions/{v['id']}/items",json={"revision":1,"items":[]}).status_code==400
     restored=client.post(f"/api/resume-versions/{v['id']}/restore").json(); assert restored["status"]=="draft" and restored["number"]==2
+
+def test_resume_items_save_requires_matching_revision():
+    """场景：旧 revision 提交（模拟另一标签页已保存）；预期 409，且库中条目保持最新快照。"""
+    resume=client.post("/api/resumes",json={"title":"Conflict"}).json(); version=resume["versions"][0]
+    ok=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
+        {"item_type":"basics","data":{"name":"已保存姓名"},"position":0,"visible":True},
+        {"item_type":"project","data":{"text":"不能被清空的项目"},"position":1,"visible":True},
+    ]})
+    assert ok.status_code==200 and ok.json()["revision"]==2
+    conflict=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":1,"items":[{"item_type":"basics","data":{"name":"旧标签页姓名"}}]})
+    assert conflict.status_code==409
+    assert conflict.json()["detail"]["code"]=="revision_conflict"
+    # 严格 Schema：请求体多余字段必须 422，不能被静默忽略后当成一次正常保存。
+    assert client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":2,"items":[],"unknown":1}).status_code==422
+    # revision 下界：0/负数属于入参错误，直接 422。
+    assert client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":0,"items":[]}).status_code==422
+    with SessionLocal() as session:
+        stored=session.get(ResumeVersion,version["id"])
+        items=session.query(ResumeItem).filter_by(version_id=version["id"]).order_by(ResumeItem.position).all()
+        assert stored.revision==2
+        assert [(item.item_type,item.data) for item in items]==[("basics",{"name":"已保存姓名"}),("project",{"text":"不能被清空的项目"})]
+
+def test_resume_items_save_increments_revision_and_returns_items():
+    """场景：连续两次基于最新 revision 保存；预期 revision 递增、条目完整，改姓名不丢其他条目。"""
+    resume=client.post("/api/resumes",json={"title":"Revision"}).json(); version=resume["versions"][0]
+    first=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
+        {"item_type":"basics","data":{"name":"旧姓名"},"position":0,"visible":True},
+        {"item_type":"project","data":{"text":"保留项目"},"position":1,"visible":True},
+    ]})
+    assert first.status_code==200 and first.json()["revision"]==2
+    second=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":first.json()["revision"],"items":[
+        {"item_type":"basics","data":{"name":"新姓名"},"position":0,"visible":True},
+        {"item_type":"project","data":{"text":"保留项目"},"position":1,"visible":True},
+    ]})
+    assert second.status_code==200
+    body=second.json()
+    assert body["revision"]==3
+    assert [item["item_type"] for item in body["items"]]==["basics","project"]
+    assert body["items"][0]["data"]["name"]=="新姓名"
+    assert body["items"][1]["data"]["text"]=="保留项目"
+    detail=client.get(f"/api/resumes/{resume['id']}").json()
+    stored=next(item for item in detail["versions"] if item["id"]==version["id"])
+    assert stored["revision"]==3 and len(stored["items"])==2
+
+def test_save_items_rejects_concurrent_confirm():
+    """场景：读到 draft 后、保存前另一会话确认版本；预期条件 UPDATE 不命中，返回 confirmed_version_immutable。"""
+    resume=client.post("/api/resumes",json={"title":"Race"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[{"item_type":"basics","data":{"name":"待确认"}}]})
+    assert saved.status_code==200 and saved.json()["revision"]==2
+    with SessionLocal() as stale:
+        stale_version=stale.get(ResumeVersion, version["id"])
+        with SessionLocal() as other:
+            # 另一个会话完成确认，revision 不变，专门复现“状态竞态”。
+            confirm_version(other, other.get(ResumeVersion, version["id"]))
+        try:
+            save_items(stale, "local-owner", stale_version, stale_version.revision, [ItemIn(item_type="basics", data={"name":"并发覆盖"})])
+            assert False, "confirmed 版本不能被并发保存覆盖"
+        except ValueError as exc:
+            assert str(exc)=="confirmed_version_immutable"
+
 def test_markdown_upload_and_extract():
     r=client.post("/api/files",headers={"x-filename":"notes.md","content-type":"text/markdown"},content=b"# Facts")
     assert r.status_code==200
@@ -20,7 +86,7 @@ def test_markdown_upload_and_extract():
     assert text.json()["status"]=="succeeded" and "Facts" in text.json()["text"]
 def test_preview_and_confirmed_preview():
     r=client.post("/api/resumes",json={"title":"Preview"}).json(); v=r["versions"][0]
-    client.put(f"/api/resume-versions/{v['id']}/items",json=[{"item_type":"basics","data":{"name":"A"}}])
+    client.put(f"/api/resume-versions/{v['id']}/items",json={"revision":v["revision"],"items":[{"item_type":"basics","data":{"name":"A"}}]})
     assert client.get(f"/api/resume-versions/{v['id']}/preview").status_code==200
     assert client.post(f"/api/resume-versions/{v['id']}/confirm").status_code==200
 def test_task_claim_sets_lease_and_cancel():
@@ -31,7 +97,7 @@ def test_task_claim_sets_lease_and_cancel():
 
 def test_matching_is_deterministic_and_keeps_unknown_out_of_score():
     resume = client.post("/api/resumes", json={"title":"Match"}).json(); rv = resume["versions"][0]
-    client.put(f"/api/resume-versions/{rv['id']}/items", json=[{"item_type":"projects","data":{"tech":"JavaScript"}}])
+    client.put(f"/api/resume-versions/{rv['id']}/items", json={"revision":rv["revision"],"items":[{"item_type":"projects","data":{"tech":"JavaScript"}}]})
     client.post(f"/api/resume-versions/{rv['id']}/confirm")
     job = client.post("/api/jobs", json={"title":"Engineer","jd_text":"JD"}).json(); jv = job["versions"][0]
     requirements = [{"category":"skill","text":"JS","weight":2,"required":True,"position":0},{"category":"education","text":"本科","weight":1,"required":False,"position":1}]
@@ -47,9 +113,9 @@ def test_matching_is_deterministic_and_keeps_unknown_out_of_score():
 def test_job_to_match_report_exposes_locatable_evidence_and_history():
     resume = client.post("/api/resumes", json={"title": "Backend"}).json()
     resume_version = resume["versions"][0]
-    saved = client.put(f"/api/resume-versions/{resume_version['id']}/items", json=[
+    saved = client.put(f"/api/resume-versions/{resume_version['id']}/items", json={"revision": resume_version["revision"], "items": [
         {"item_type": "project", "data": {"text": "使用 Python 构建任务系统"}, "position": 0}
-    ]).json()
+    ]}).json()
     item_id = saved["items"][0]["id"]
     client.post(f"/api/resume-versions/{resume_version['id']}/confirm")
 
@@ -81,11 +147,11 @@ def test_job_to_match_report_exposes_locatable_evidence_and_history():
 
 def test_ai_mock_worker_applies_only_to_new_draft():
     resume = client.post("/api/resumes", json={"title":"AI"}).json(); version = resume["versions"][0]
-    saved = client.put(f"/api/resume-versions/{version['id']}/items", json=[
+    saved = client.put(f"/api/resume-versions/{version['id']}/items", json={"revision": version["revision"], "items": [
         {"item_type":"project","data":{"text":"原始事实"}},
         {"item_type":"project","data":{"text":"第二条事实"}},
         {"item_type":"project","data":{"text":"第三条事实"}},
-    ]).json()
+    ]}).json()
     client.post(f"/api/resume-versions/{version['id']}/confirm")
     prepared = client.post(f"/api/ai/preparations?version_id={version['id']}", json={"item_ids":[],"confirmed":False})
     assert prepared.status_code == 200
@@ -123,7 +189,7 @@ def test_ai_mock_worker_applies_only_to_new_draft():
 
 def test_ai_new_fact_requires_explicit_confirmation_and_audit_block_fails_closed():
     resume=client.post("/api/resumes",json={"title":"Fact review"}).json(); version=resume["versions"][0]
-    saved=client.put(f"/api/resume-versions/{version['id']}/items",json=[{"item_type":"project","data":{"text":"已确认经历"}}]).json()
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[{"item_type":"project","data":{"text":"已确认经历"}}]}).json()
     client.post(f"/api/resume-versions/{version['id']}/confirm")
     preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved["items"][0]["id"]],"confirmed":True}).json()
     run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
@@ -146,7 +212,7 @@ def test_ai_new_fact_requires_explicit_confirmation_and_audit_block_fails_closed
 
 def test_ai_failed_run_retry_uses_new_run_and_preserves_old_ledger():
     resume = client.post("/api/resumes",json={"title":"Retry"}).json(); version=resume["versions"][0]
-    saved=client.put(f"/api/resume-versions/{version['id']}/items",json=[{"item_type":"project","data":{"text":"事实"}}]).json()
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[{"item_type":"project","data":{"text":"事实"}}]}).json()
     client.post(f"/api/resume-versions/{version['id']}/confirm")
     preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved['items'][0]['id']],"confirmed":True}).json()
     run=client.post("/api/ai/runs",json={"preparation_id":preparation['id']}).json()

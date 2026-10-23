@@ -9,8 +9,7 @@ from app.core.config import settings
 from app.models import AIRun, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
-from app.schemas.resume import ResumeCreate, ResumeOut, VersionOut
-from app.schemas.common import ItemIn
+from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.services.resumes import *
@@ -84,11 +83,13 @@ def preview(vid:str, session:Session=Depends(db)):
     items="".join(f"<section><h3>{i.item_type}</h3><pre>{i.data}</pre></section>" for i in v.items if i.visible)
     return f"<!doctype html><html><body><main><h1>{v.title}</h1>{items}</main></body></html>"
 @router.put("/resume-versions/{vid}/items", response_model=VersionOut)
-def items(vid:str,payload:list[ItemIn],session:Session=Depends(db)):
+def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db)):
+    """保存草稿条目：revision 不匹配返回 409，confirmed 版本保持 400 不可变。"""
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
     if not v: err("version_not_found",404)
-    try:return save_items(session,owner,v,payload)
-    except ValueError as e: err(str(e))
+    try:return save_items(session,owner,v,payload.revision,payload.items)
+    # 只有并发冲突映射 409；其余业务 ValueError（如 confirmed_version_immutable）仍是 400。
+    except ValueError as e: err(str(e), 409 if str(e)=="revision_conflict" else 400)
 @router.post("/resume-versions/{vid}/confirm", response_model=VersionOut)
 def confirm_route(vid:str,session:Session=Depends(db)):
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()

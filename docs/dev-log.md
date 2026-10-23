@@ -63,3 +63,12 @@
 - 环境修复（Lead）：执行 `uv sync --extra test` 后，`uv run pytest` 使用锁定环境 pytest 9.1.1 / alembic 1.20.1（此前回退到系统 pytest 8.3.4，属可复现门禁隐患）；联网下载 pytest/httpx 等 9 个包，`uv.lock` 未变。锁定环境复跑 10 passed ×2，迁移循环仍为 0006。
 - 独立验证（verifier）：6/7 PASS；唯一 FAIL 是 `docs/dev-log.md` 不在原 5 文件清单（本记录随 P1-1 一并提交）。P3（失败会话遗留临时目录）已修：conftest 把 `upgrade` 移入 `try`，升级失败也会清理；已清掉 15 个历史残留目录。
 - 未验证：真实 Dify smoke（用户批准延期）。
+
+## P1-2：简历条目保存乐观锁（2026-10-23）
+
+- 状态：代码完成并通过独立复核（verifier PASS；reviewer 指出的 P1 状态竞态针对修复前快照，已修复并补测试），已提交。**P1-2 只修复保存丢数据与乐观锁，不宣称 Step 2 完成**（仍缺 debounce 自动保存/脏检查/离开提示/“已核对事实”勾选，留待 Step 2 收口或 Step 7）。
+- 做了什么：`PUT /api/resume-versions/{vid}/items` 改为 `{revision, items[]}` 严格 Schema（多余字段 422），`VersionOut` 返回 `revision`；`save_items` 用条件 UPDATE（`revision` 匹配且 `status='draft'`）原子校验并 `revision+1`，冲突回滚并返回 409 `revision_conflict`，confirmed 返回 400；前端提交完整条目快照并回传 revision，409 重新加载不静默覆盖、confirmed 只读、姓名从 basics 回填、保存成功用响应替换本地版本；新增 `resumeSave` 纯函数 + 3 个 vitest，后端新增 2 个回归测试。
+- 决策：保存采用整体替换语义，结果只取决于本次请求；revision 由服务端单调递增；冲突用 409 而非 400；条目 ID 每次重建，AI 建议/证据必须引用当前快照 ID（已知取舍，记入遗留）。
+- 验证：锁定环境 `pytest` 13 passed ×2（新增 `test_save_items_rejects_concurrent_confirm` 覆盖“读到 draft 后被并发确认”的不变量）；verifier 独立契约 a–f 全 PASS（旧 revision 不覆盖、confirmed 400 且优先于 revision、多余字段 422、revision 递增、改姓名不丢项目）；前端 `tsc`/`vitest`/`build` 均 exit 0；开发库 5 个 `.db` SHA256 未变。
+- 评审后修复：条件 UPDATE 增加 `status='draft'` 并在 rowcount=0 时重读状态，关闭 confirm/save TOCTOU；`revision` 加 `ge=1`；409 提示补充“本地未保存内容已丢弃”；同步 `docs/02` 错误码与 `docs/契约-S0-API`。
+- 遗留/风险：未做真实并发压测（SQLite BUSY 可能表现为 500，未设 busy_timeout）；draft 条目 ID 每次保存重建（AI/证据只引用 confirmed 快照，当前不受影响，但文档要求“条目 ID 在版本内稳定”，记为待修）；前端 409/400 分支无组件级自动化测试；保存中再次输入可能被静默丢弃、confirm 未等待进行中的保存（Step 2 交互收口时处理）。
