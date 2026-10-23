@@ -118,3 +118,10 @@
 - 冻结决策：task_type 按 docs/07（`extract_requirements` / `extract_resume` / `audit` / `suggest`）并保留 aliases；Dify End 节点必须输出名为 `result` 的变量；`evidence_ids` 只放简历条目 ID；严格 JSON、无工具/网络、不造事实。
 - 验证：8 个 JSON 全部可解析；用 backend venv Pydantic 校验 suggest/fact_audit 合法样例与可校验反例；`git diff --check` 干净。
 - 待用户：在 Dify 建 suggest/audit/jd_extract 三个应用 → 按 prompts 配置 → 用 eval 评估（正例全过、反例全阻断）→ 发布并导出 DSL 回填 `infra/dify/workflows/<name>.dsl.yml` → 本地 `.env` 配置（已忽略，不入库）→ 回传应用名/版本/published/evaluated/评估结果/DSL 状态（不发密钥）。之后跑真实 smoke，Step 4 才能关门。
+
+## 文档 Batch A：实现状态清单与内部矛盾修正（2026-10-23）
+
+- 状态：完成并提交（用户选择 1A/2A）。
+- 做了什么：新增 `docs/08-实现状态与差异清单.md`（分域状态、29 条差异 ID、Step 0–7 门禁、冻结决策、更新方式）；审计原始表存 `docs/handoffs/2026-10-23-doc-audit-table.md`；最小修正 docs/02 前缀 `/api`、docs/03 §5.4/§8.7 对齐 §10.2、docs/06 Dify 时点、docs/01 设置页范围、文档份数口径、docs/04 进度表、docs/00 导航与阅读顺序。
+- 决策：docs/01–07 保持设计目标态不重写；实现现状以 docs/08 为单一事实源；API 前缀保持 `/api`；岗位版本归属等剩余内部冲突记 Batch B。
+- 验证：`git diff --check` 干净；docs/02 已无 `/api/v1`；29 个审计 ID 各出现一次；`pytest` 37 passed（文档改动不影响代码）。
