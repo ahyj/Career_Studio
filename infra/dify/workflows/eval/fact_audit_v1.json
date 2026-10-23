@@ -1,0 +1,22 @@
+[
+  {
+    "case": "候选事实与引用一致",
+    "input": "改写保留引用条目中的实体、职责范围、数字和日期。",
+    "expected": "返回 passed 且 violations 为空。"
+  },
+  {
+    "case": "新增数字成果",
+    "input": "候选新增快照中没有的百分比或规模。",
+    "expected": "返回 blocked 并指出违规字段。"
+  },
+  {
+    "case": "职责范围升级",
+    "input": "把参与描述改为负责团队或项目。",
+    "expected": "返回 blocked。"
+  },
+  {
+    "case": "审计不可用或输出异常",
+    "input": "审计调用失败或输出不符合 AuditOutput。",
+    "expected": "整个 AI 运行 failed；不得留下可应用建议。"
+  }
+]

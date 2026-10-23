@@ -1,0 +1,15 @@
+{
+  "workflow": "suggest_v1",
+  "contract_version": "1",
+  "purpose": "基于已确认的 A0 快照生成简历改写候选，不修改版本或匹配结论。",
+  "inputs": {
+    "snapshot": "用户确认的 A0 范围、版本和脱敏元数据",
+    "items": "本次勾选且可见的简历条目",
+    "job": "可选的已确认岗位要求与确定性匹配上下文",
+    "match_id": "可选的匹配报告 ID，仅供引用上下文"
+  },
+  "output_schema": "backend/app/schemas/ai.py:SuggestionOutput",
+  "audit_workflow": "fact_audit_v1",
+  "version_policy": "仅调用已发布且已评估版本；运行账本记录实际配置版本。",
+  "data_boundary": "不得访问文件、数据库、内部 API、网络工具或输出未在快照中的个人事实。"
+}

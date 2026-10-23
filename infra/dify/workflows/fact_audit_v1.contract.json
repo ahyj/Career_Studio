@@ -1,0 +1,15 @@
+{
+  "workflow": "fact_audit_v1",
+  "contract_version": "1",
+  "purpose": "独立核验单条候选的事实、实体、职责范围和新增成果；不确定时阻断。",
+  "inputs": {
+    "snapshot": "用户确认的 A0 快照",
+    "suggestion": "通过 WF-04 Schema 和确定性守卫的单条建议",
+    "source": "该建议引用的快照条目"
+  },
+  "output_schema": "backend/app/schemas/ai.py:AuditOutput",
+  "statuses": ["passed", "warning", "blocked"],
+  "version_policy": "独立于 suggest_v1；仅调用已发布且已评估版本。",
+  "failure_policy": "调用失败、超时、Schema 异常时整个运行 fail-closed，不持久化可应用建议。",
+  "data_boundary": "无工具、无网络、无文件、无数据库或内部 API 访问。"
+}
