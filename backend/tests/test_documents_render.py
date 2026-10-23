@@ -134,3 +134,28 @@ def test_document_create_and_download_reject_invalid_state():
     document_id = created["id"]
     assert client.get(f"/api/documents/{document_id}/pdf").status_code == 409
     assert client.get("/api/documents/not-exist").status_code == 404
+
+
+def test_long_resume_preview_reports_multiple_pages():
+    """长内容必须真实分页：页数提示依赖这个实际渲染结果，不是前端估算。"""
+    resume = client.post("/api/resumes", json={"title": "长简历"}).json()
+    version = resume["versions"][0]
+    bullets = [f"第 {index} 条：负责交易系统稳定性、性能优化与跨团队协作，持续交付可衡量的业务价值。" for index in range(1, 46)]
+    saved = client.put(
+        f"/api/resume-versions/{version['id']}/items",
+        json={
+            "revision": version["revision"],
+            "items": [
+                {"item_type": "basics", "data": {"name": "张明", "title": "后端工程师"}, "position": 0},
+                {"item_type": "experience", "data": {"company": "示例科技", "role": "高级后端", "period": "2021-至今", "bullets": bullets}, "position": 1},
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert client.post(f"/api/resume-versions/{version['id']}/confirm").status_code == 200
+    response = client.get(
+        f"/api/resume-versions/{version['id']}/preview.pdf",
+        params={"template_version_id": _template_version()},
+    )
+    assert response.status_code == 200, response.text
+    assert int(response.headers["x-page-count"]) >= 2

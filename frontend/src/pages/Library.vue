@@ -1,0 +1,186 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { ElAlert, ElButton, ElDialog, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
+
+/** 资料库：上传 md/docx/pdf，查看提取状态与文本；正文不直接进列表响应。 */
+type FileRow = {
+  id: string
+  filename: string
+  mime_type: string
+  size: number
+  created_at: string
+  text_status: string
+  text_error: string | null
+}
+
+const state = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
+const error = ref('')
+const notice = ref('')
+const files = ref<FileRow[]>([])
+const uploading = ref(false)
+const input = ref<HTMLInputElement>()
+const dialogVisible = ref(false)
+const dialogTitle = ref('')
+const dialogText = ref('')
+const dialogLoading = ref(false)
+
+async function message(response: Response, fallback: string) {
+  try {
+    const body = await response.json()
+    return typeof body?.detail?.message === 'string' ? body.detail.message : fallback
+  } catch {
+    return fallback
+  }
+}
+
+async function load() {
+  state.value = 'loading'
+  error.value = ''
+  try {
+    const response = await fetch('/api/files')
+    if (!response.ok) throw new Error(await message(response, '资料库加载失败'))
+    files.value = await response.json()
+    state.value = files.value.length ? 'success' : 'empty'
+  } catch (cause) {
+    state.value = 'error'
+    error.value = cause instanceof Error ? cause.message : '资料库加载失败'
+  }
+}
+
+async function upload(file: File) {
+  uploading.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const buffer = await file.arrayBuffer()
+    const response = await fetch('/api/files', {
+      method: 'POST',
+      headers: { 'x-filename': file.name, 'content-type': 'application/octet-stream' },
+      body: buffer,
+    })
+    if (!response.ok) throw new Error(await message(response, '上传失败，请检查文件类型与大小'))
+    notice.value = `已上传「${file.name}」，提取状态见列表`
+    await load()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '上传失败'
+  } finally {
+    uploading.value = false
+    if (input.value) input.value.value = ''
+  }
+}
+
+function onPick(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (file) void upload(file)
+}
+
+async function viewText(row: FileRow) {
+  dialogTitle.value = row.filename
+  dialogText.value = ''
+  dialogVisible.value = true
+  dialogLoading.value = true
+  try {
+    const response = await fetch(`/api/files/${row.id}/text`)
+    if (!response.ok) throw new Error(await message(response, '提取文本不可用'))
+    const body = await response.json()
+    dialogText.value = body.text || '（没有提取到文本）'
+  } catch (cause) {
+    dialogText.value = cause instanceof Error ? cause.message : '读取失败'
+  } finally {
+    dialogLoading.value = false
+  }
+}
+
+function formatSize(size: number) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+function formatDate(value: string) {
+  return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function textType(status: string) {
+  if (status === 'succeeded') return 'success'
+  if (status === 'failed') return 'danger'
+  return 'info'
+}
+
+function textLabel(status: string) {
+  return { succeeded: '已提取', failed: '提取失败', pending: '待提取' }[status] || status
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="library">
+    <header class="page-head">
+      <div>
+        <p class="kicker">资料库</p>
+        <h1>把原始材料放进来，提取成可引用的事实</h1>
+        <p class="lede">支持 Markdown / DOCX / PDF；上传后本地提取文本，原文件保存在本机存储，不发送给 AI。</p>
+      </div>
+      <el-tag v-if="files.length" effect="plain" round>{{ files.length }} 个文件</el-tag>
+    </header>
+
+    <section class="upload-panel">
+      <div>
+        <strong>上传材料</strong>
+        <p>单个文件 ≤ 10 MB；扩展名、MIME 与文件结构都会校验。</p>
+      </div>
+      <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf" @change="onPick" />
+      <el-button type="primary" :loading="uploading" @click="input?.click()">选择文件</el-button>
+    </section>
+
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
+
+    <el-skeleton v-if="state === 'loading'" :rows="5" animated />
+    <el-empty v-else-if="state === 'empty'" description="还没有上传材料。">
+      <el-button type="primary" @click="input?.click()">上传第一个文件</el-button>
+    </el-empty>
+
+    <ul v-else class="file-list">
+      <li v-for="row in files" :key="row.id" class="file-row">
+        <span class="file-mark" :class="row.text_status" aria-hidden="true" />
+        <div class="file-main">
+          <strong>{{ row.filename }}</strong>
+          <small>{{ row.mime_type }} · {{ formatSize(row.size) }} · {{ formatDate(row.created_at) }}</small>
+        </div>
+        <el-tag :type="textType(row.text_status)" effect="plain" size="small">{{ textLabel(row.text_status) }}</el-tag>
+        <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
+      </li>
+    </ul>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(760px, 92vw)">
+      <el-skeleton v-if="dialogLoading" :rows="6" animated />
+      <pre v-else class="text-body">{{ dialogText }}</pre>
+    </el-dialog>
+  </section>
+</template>
+
+<style scoped>
+.library { max-width: 980px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
+h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; }
+.lede { margin: 10px 0 0; color: #5d6d63; max-width: 46em; line-height: 1.6; }
+.upload-panel { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; border: 1px dashed #b9cbc0; border-radius: 10px; background: #f7fbf8; margin-bottom: 16px; }
+.upload-panel strong { color: #22302a; }
+.upload-panel p { margin: 4px 0 0; color: #7a8a80; font-size: 12.5px; }
+.hidden-input { display: none; }
+.notice { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eaf5ee; color: #1f5a42; font-size: 13px; }
+.file-list { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid #dbe3dc; }
+.file-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid #e4eae5; }
+.file-mark { width: 8px; height: 8px; border-radius: 50%; background: #a7b5ab; }
+.file-mark.succeeded { background: #2f7d5b; }
+.file-mark.failed { background: #b4552d; }
+.file-main { display: grid; gap: 2px; min-width: 0; }
+.file-main strong { color: #22302a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-main small { color: #7a8a80; font-size: 12px; }
+.text-body { margin: 0; max-height: 60vh; overflow: auto; padding: 14px; border-radius: 6px; background: #f6f8f6; color: #2d3e34; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
+@media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } }
+</style>

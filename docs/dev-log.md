@@ -203,3 +203,11 @@
 - 决策：设置页只读，不提供密钥编辑/多 Provider；PDF 浏览器用例在非 Windows CI 整模块 skip（Linux 无 Edge/Chrome）；工作台只做引导，不做报表。
 - 验证：136 passed；seed 脚本在临时库跑通（简历/岗位/匹配 ID 输出）；Chrome 冒烟工作台/设置无 JS 错误。
 - 遗留：5 条 Step 7 e2e、上传/资料库 UI、任务抽屉、编辑器自动保存/“已核对事实”勾选、release 清单与离线演示；CI 未跑 e2e。
+
+## Step 7 收口：资料库、E2E、编辑器核对与发布清单（2026-10-23）
+
+- 状态：完成并提交；backend `pytest` **139 passed**；frontend `tsc`/`vitest`（8）/`build` 全 0；**E2E 5/5 PASS**（Chrome）。
+- 做了什么：`GET /api/files` + 资料库页（上传 md/docx/pdf、提取状态、查看文本，正文不进列表响应）；简历页 900ms 自动保存草稿 + 确认前必须勾选“我已核对条目中的事实”；文档工作室 >2 页提示 + 长内容真实分页测试；`e2e/run_e2e.py` 五条流程（工作台/资料库/文档/投递/设置，临时库+临时存储+自动起停服务）；`docs/09-验收与发布清单.md`（环境/检查/门禁/红线/发布/回滚/外部阻塞）。
+- 决策：E2E 用独立临时库与端口，不碰开发库；CI 不跑 E2E（Linux 无浏览器），发布前本机手动跑；PDF >2 页只提示不阻断（docs/02 §11.4）。
+- 验证：139 passed；E2E `ALL PASS: 5/5`；前端构建通过。
+- 遗留：任务抽屉、PDF options（字号/边距）生效、CI E2E、真实 Dify smoke；Step 4 仍不能关门。

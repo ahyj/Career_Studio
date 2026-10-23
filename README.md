@@ -82,6 +82,15 @@ pnpm build
 
 CI：`.github/workflows/ci.yml` 跑后端 pytest + 前端 tsc/test/build（未跑 e2e/真实 Dify）。
 
+5 条端到端冒烟（需系统 Chrome/Edge，自动起停服务与临时库，不碰开发数据）：
+
+```powershell
+cd backend
+uv run python ../e2e/run_e2e.py
+```
+
+期望输出 `ALL PASS: 5/5`。
+
 ## 目录
 
 ```text

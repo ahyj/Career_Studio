@@ -114,6 +114,26 @@ def extract_file(session, row, task):
         session.add(FileText(file_id=row.id,owner_id=owner,text=text,status="succeeded")); task.status="succeeded"; task.result={"file_id":row.id}; session.commit()
     except Exception:
         session.add(FileText(file_id=row.id,owner_id=owner,text="",status="failed",error_code="EXTRACTION_FAILED")); task.status="failed"; task.error_code="EXTRACTION_FAILED"; session.commit()
+@router.get("/files")
+def list_files(session: Session = Depends(db)):
+    """资料库列表：返回文件名/大小/提取状态，不返回正文；正文走 /files/{id}/text。"""
+    rows = session.query(File).filter_by(owner_id=owner).order_by(File.created_at.desc()).limit(200).all()
+    latest_text = {}
+    for row in session.query(FileText).filter_by(owner_id=owner).order_by(FileText.created_at.desc()).all():
+        latest_text.setdefault(row.file_id, row)
+    return [
+        {
+            "id": row.id,
+            "filename": row.filename,
+            "mime_type": row.mime_type,
+            "size": row.size,
+            "created_at": row.created_at,
+            "text_status": latest_text.get(row.id).status if row.id in latest_text else "pending",
+            "text_error": latest_text.get(row.id).error_code if row.id in latest_text else None,
+        }
+        for row in rows
+    ]
+
 @router.get("/files/{fid}/text", response_model=TextOut)
 def file_text(fid:str, session:Session=Depends(db)):
     row=session.query(FileText).filter_by(file_id=fid,owner_id=owner).order_by(FileText.created_at.desc()).first()

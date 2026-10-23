@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { buildSaveItems, type ResumeItem } from './resumeSave'
 
@@ -19,6 +19,8 @@ const saveNotice = ref('')
 const saveRetryable = ref(false)
 const saving = ref(false)
 const selectedVersionId = ref('')
+const confirmChecked = ref(false)
+let saveTimer: number | null = null
 const activeVersion = computed(() => resume.value?.versions.find((version) => version.id === selectedVersionId.value) || resume.value?.versions[0])
 
 /** 姓名是 basics 条目的字段；加载或切换版本时回填，避免保存时把已有姓名清空。 */
@@ -126,6 +128,11 @@ async function save() {
 async function confirmVersion() {
   const version = activeVersion.value
   if (!version || version.status === 'confirmed') return
+  // 确认是事实闸门：必须由用户显式勾选“已核对”，不能点按钮就直接锁版本。
+  if (!confirmChecked.value) {
+    saveError.value = '请先勾选“我已核对条目中的事实”再确认版本'
+    return
+  }
   const response = await fetch(`/api/resume-versions/${version.id}/confirm`, { method: 'POST' })
   if (!response.ok) {
     error.value = '请先填写至少一条可见条目'
@@ -133,6 +140,17 @@ async function confirmVersion() {
     return
   }
   await loadResume(resume.value!.id, version.id)
+}
+
+/** 编辑姓名后 900ms 自动保存草稿；确认版本只读，不再触发。 */
+function scheduleSave() {
+  saveNotice.value = ''
+  if (activeVersion.value?.status === 'confirmed') return
+  if (saveTimer !== null) window.clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null
+    void save()
+  }, 900)
 }
 
 async function restoreVersion(id: string) {
@@ -149,9 +167,14 @@ function retry() {
 /** 切换版本时重新回填姓名，并清掉上一个版本的保存提示。 */
 watch(selectedVersionId, () => {
   syncName(activeVersion.value)
+  confirmChecked.value = false
   saveError.value = ''
   saveNotice.value = ''
   saveRetryable.value = false
+})
+
+onBeforeUnmount(() => {
+  if (saveTimer !== null) window.clearTimeout(saveTimer)
 })
 
 onMounted(() => {
@@ -171,11 +194,12 @@ onMounted(() => {
         <label>版本<select v-model="selectedVersionId"><option v-for="version in resume.versions" :key="version.id" :value="version.id">V{{ version.number }} · {{ version.status === 'confirmed' ? '已确认' : '草稿' }}</option></select></label>
         <div class="toolbar-actions">
           <span class="save-status" role="status" aria-live="polite">{{ saving ? '保存中…' : saveNotice }}</span>
-          <button :disabled="activeVersion.status === 'confirmed'" :title="activeVersion.status === 'confirmed' ? '已确认版本只读，不能再次确认' : undefined" :aria-describedby="activeVersion.status === 'confirmed' ? 'readonly-hint' : undefined" @click="confirmVersion">确认版本</button>
+          <label v-if="activeVersion.status === 'draft'" class="confirm-check"><input v-model="confirmChecked" type="checkbox" /> 我已核对条目中的事实</label>
+          <button :disabled="activeVersion.status === 'confirmed' || !confirmChecked" :title="activeVersion.status === 'confirmed' ? '已确认版本只读，不能再次确认' : (!confirmChecked ? '请先勾选“我已核对条目中的事实”' : undefined)" :aria-describedby="activeVersion.status === 'confirmed' ? 'readonly-hint' : undefined" @click="confirmVersion">确认版本</button>
         </div>
       </div>
       <p v-if="saveError" class="notice error inline" role="alert">{{ saveError }}<button v-if="saveRetryable" @click="save">重试保存</button></p>
-      <label v-if="activeVersion.status === 'draft'">姓名<input v-model="name" @input="saveNotice = ''" @change="save" /></label>
+      <label v-if="activeVersion.status === 'draft'">姓名<input v-model="name" @input="scheduleSave" /></label>
       <p v-else id="readonly-hint" class="subtle">已确认版本只读，不能保存或再次确认。需要修改时，请从历史版本恢复为新草稿。</p>
       <ul class="items"><li v-for="item in activeVersion.items" :id="`item-${item.id}`" :key="item.id"><strong>{{ item.item_type }}</strong><pre>{{ JSON.stringify(item.data, null, 2) }}</pre></li></ul>
       <iframe :src="`/api/resume-versions/${activeVersion.id}/preview`" sandbox="" title="简历预览"></iframe>
@@ -185,5 +209,5 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.resume-page{max-width:900px}.toolbar{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}.toolbar label,label{display:grid;gap:6px;color:#52645a}.toolbar-actions{display:flex;align-items:center;gap:12px}.save-status{min-width:56px;text-align:right;color:#28664f;font-size:13px}.toolbar select,input{padding:8px;border:1px solid #bdc9c0;border-radius:4px;font:inherit}.notice,.empty{padding:40px;background:#fff;border:1px dashed #bdc9c0;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice.inline{padding:12px 16px;margin:0 0 16px}.notice button{margin-left:8px}.subtle{color:#75847b}.items{display:grid;gap:10px;padding:0;list-style:none}.items li{padding:14px;background:#fff;border:1px solid #d8e0da;border-radius:6px;scroll-margin-top:24px}.items li:target{border-color:#28664f;box-shadow:0 0 0 3px #d8eee0}.items pre{white-space:pre-wrap;color:#52645a}button{padding:8px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}iframe{width:100%;height:480px;border:1px solid #d8e0da;margin-top:20px}
+.resume-page{max-width:900px}.toolbar{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}.toolbar label,label{display:grid;gap:6px;color:#52645a}.toolbar-actions{display:flex;align-items:center;gap:12px}.confirm-check{display:flex!important;align-items:center;gap:6px;font-size:13px;color:#3f5147;white-space:nowrap}.confirm-check input{width:16px;height:16px}.save-status{min-width:56px;text-align:right;color:#28664f;font-size:13px}.toolbar select,input{padding:8px;border:1px solid #bdc9c0;border-radius:4px;font:inherit}.notice,.empty{padding:40px;background:#fff;border:1px dashed #bdc9c0;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice.inline{padding:12px 16px;margin:0 0 16px}.notice button{margin-left:8px}.subtle{color:#75847b}.items{display:grid;gap:10px;padding:0;list-style:none}.items li{padding:14px;background:#fff;border:1px solid #d8e0da;border-radius:6px;scroll-margin-top:24px}.items li:target{border-color:#28664f;box-shadow:0 0 0 3px #d8eee0}.items pre{white-space:pre-wrap;color:#52645a}button{padding:8px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}iframe{width:100%;height:480px;border:1px solid #d8e0da;margin-top:20px}
 </style>

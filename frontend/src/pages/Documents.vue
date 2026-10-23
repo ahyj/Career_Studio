@@ -126,7 +126,9 @@ async function generate() {
       const detail: DocumentRow = await detailResponse.json()
       documents.value = documents.value.map((item) => (item.id === detail.id ? detail : item))
       if (detail.status === 'ready') {
-        notice.value = `PDF 已生成，共 ${detail.page_count ?? 1} 页`
+        notice.value = detail.page_count && detail.page_count > 2
+          ? `PDF 已生成，共 ${detail.page_count} 页；超过 2 页，建议精简后重新生成`
+          : `PDF 已生成，共 ${detail.page_count ?? 1} 页`
         await loadDocuments()
         return
       }
@@ -242,6 +244,7 @@ onBeforeUnmount(() => {
             <span v-if="previewPages" class="page-count">{{ previewPages }} 页</span>
             <el-button text :loading="previewLoading" @click="loadPreview">刷新预览</el-button>
           </div>
+          <p v-if="previewPages > 2" class="page-warning" role="status">内容超过 2 页，建议精简到 1–2 页再投递。</p>
           <div class="paper">
             <div v-if="previewLoading" class="paper-loading"><el-skeleton :rows="8" animated /></div>
             <el-empty v-else-if="previewError" :description="previewError" />
@@ -432,6 +435,14 @@ h1 {
   margin-left: auto;
   color: #6a7a70;
   font-size: 13px;
+}
+.page-warning {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid #ead9b8;
+  background: #fdf6e7;
+  color: #7a5720;
+  font-size: 12.5px;
 }
 .paper {
   position: relative;
