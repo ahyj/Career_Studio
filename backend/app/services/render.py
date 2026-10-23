@@ -27,12 +27,31 @@ PDF_TIMEOUT_MS = 60_000
 _env = Environment(autoescape=select_autoescape(["html", "xml"]), trim_blocks=True, lstrip_blocks=True)
 
 
-def render_html(version: ResumeVersion, template_version: TemplateVersion) -> str:
+def _render_options(options: dict | None) -> tuple[str, int]:
+    """把版式参数收敛为 CSS/页边距；非法值回落默认，避免用户输入影响渲染稳定性。"""
+    options = options if isinstance(options, dict) else {}
+    try:
+        font_size = float(options.get("font_size", 10.5))
+    except (TypeError, ValueError):
+        font_size = 10.5
+    font_size = min(13.0, max(9.0, font_size))
+    try:
+        margin_mm = int(options.get("margin_mm", 16))
+    except (TypeError, ValueError):
+        margin_mm = 16
+    margin_mm = min(24, max(10, margin_mm))
+    return f"body{{font-size:{font_size}pt}}", margin_mm
+
+
+def render_html(version: ResumeVersion, template_version: TemplateVersion, options: dict | None = None) -> str:
     """把 confirmed 版本投影后套用模板；数据由 Jinja 自动转义，防止简历文本注入 HTML。"""
     template = _env.from_string(template_version.html)
     context = project_resume(version)
     context["css"] = template_version.css
     html = template.render(**context)
+    # options 只覆盖正文字号/页边距；不改模板结构，保证同一模板版本可复现不同版式。
+    options_css, _margin = _render_options(options)
+    html = html.replace("</head>", f"<style>{options_css}</style></head>", 1)
     if len(html.encode("utf-8")) > MAX_HTML_BYTES:
         raise ValueError("document_too_large")
     return html
@@ -48,7 +67,7 @@ def _launch_browser(playwright):
     return playwright.chromium.launch(headless=True), "bundled-chromium"
 
 
-def html_to_pdf(html: str) -> tuple[bytes, int, str]:
+def html_to_pdf(html: str, margin_mm: int = 16) -> tuple[bytes, int, str]:
     """渲染 HTML 为 A4 PDF，返回 (bytes, 页数, 浏览器通道)。
 
     JS 关闭 + 路由只放行 file/data/about：模板与数据都不允许执行脚本或访问网络。
@@ -73,10 +92,11 @@ def html_to_pdf(html: str) -> tuple[bytes, int, str]:
 
             page.route("**/*", route_handler)
             page.set_content(html, wait_until="load", timeout=PDF_TIMEOUT_MS)
+            margin = f"{margin_mm}mm"
             data = page.pdf(
                 format="A4",
                 print_background=True,
-                margin={"top": "16mm", "bottom": "16mm", "left": "15mm", "right": "15mm"},
+                margin={"top": margin, "bottom": margin, "left": margin, "right": margin},
             )
         finally:
             browser.close()
@@ -125,8 +145,10 @@ def render_document(db: Session, document: Document) -> Document:
     document.status = "rendering"
     db.commit()
     try:
-        html = render_html(version, template_version)
-        data, pages, _channel = html_to_pdf(html)
+        options = document.options if isinstance(document.options, dict) else {}
+        _css, margin_mm = _render_options(options)
+        html = render_html(version, template_version, options)
+        data, pages, _channel = html_to_pdf(html, margin_mm)
         file_row = _store_pdf(db, document.owner_id, version.title, data)
         document.file_id = file_row.id
         document.page_count = pages
@@ -141,7 +163,7 @@ def render_document(db: Session, document: Document) -> Document:
         raise
 
 
-def render_preview(db: Session, owner: str, version_id: str, template_version_id: str) -> tuple[bytes, int]:
+def render_preview(db: Session, owner: str, version_id: str, template_version_id: str, options: dict | None = None) -> tuple[bytes, int]:
     """预览：复用同一模板/投影/渲染器，但不写 documents/files，不产生历史记录。"""
     version = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner).first()
     if version is None:
@@ -153,5 +175,7 @@ def render_preview(db: Session, owner: str, version_id: str, template_version_id
         raise ValueError("template_not_found")
     if not template_version.published:
         raise ValueError("template_not_published")
-    data, pages, _channel = html_to_pdf(render_html(version, template_version))
+    options = options if isinstance(options, dict) else {}
+    _css, margin_mm = _render_options(options)
+    data, pages, _channel = html_to_pdf(render_html(version, template_version, options), margin_mm)
     return data, pages

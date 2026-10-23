@@ -211,3 +211,11 @@
 - 决策：E2E 用独立临时库与端口，不碰开发库；CI 不跑 E2E（Linux 无浏览器），发布前本机手动跑；PDF >2 页只提示不阻断（docs/02 §11.4）。
 - 验证：139 passed；E2E `ALL PASS: 5/5`；前端构建通过。
 - 遗留：任务抽屉、PDF options（字号/边距）生效、CI E2E、真实 Dify smoke；Step 4 仍不能关门。
+
+## Step 5 补充：版式 options、页数提示与长内容分页（2026-10-23）
+
+- 状态：完成并提交；backend `pytest` **140 passed**；frontend `tsc`/`vitest`/`build` 全绿；E2E 5/5 PASS。
+- 做了什么：`render_html/html_to_pdf/render_document/render_preview` 支持 `options`（`font_size` 9–13pt、`margin_mm` 10–24，非法值回落默认）；预览接口支持 `font_size` 查询参数并叠加到模板；文档工作室增加字号选择（紧凑/标准/宽松），生成时写入 `documents.options`；`>2 页` 显示提示且不阻断；新增长内容分页测试（45 条 bullet ≥2 页）与字号 options 测试。
+- 决策：options 只覆盖正文字号/页边距，不改模板结构；非法值静默回落而不是 400，保证渲染任务稳定；页数超限只提示不阻断（docs/02 §11.4）。
+- 验证：140 passed；E2E 5/5；预览/正式 PDF 使用同一 options 路径。
+- 遗留：主题色/模块顺序 options 未做；任务抽屉、CI E2E、真实 Dify 仍未完成。

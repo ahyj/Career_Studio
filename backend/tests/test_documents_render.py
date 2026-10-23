@@ -159,3 +159,21 @@ def test_long_resume_preview_reports_multiple_pages():
     )
     assert response.status_code == 200, response.text
     assert int(response.headers["x-page-count"]) >= 2
+
+
+def test_render_options_apply_font_size_to_html_and_preview():
+    version = _confirmed_version("字号测试")
+    with SessionLocal() as session:
+        from app.models import TemplateVersion
+
+        row = session.query(ResumeVersion).filter_by(id=version["id"]).one()
+        template_version = session.query(TemplateVersion).filter_by(id=CLASSIC_VERSION_ID).one()
+        html = render_html(row, template_version, {"font_size": 12})
+        assert "font-size:12.0pt" in html
+
+    preview = client.get(
+        f"/api/resume-versions/{version['id']}/preview.pdf",
+        params={"template_version_id": _template_version(), "font_size": 12},
+    )
+    assert preview.status_code == 200
+    assert int(preview.headers["x-page-count"]) >= 1

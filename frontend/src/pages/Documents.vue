@@ -21,6 +21,7 @@ const previewPages = ref(0)
 const previewLoading = ref(false)
 const previewError = ref('')
 const generating = ref(false)
+const fontSize = ref('10.5')
 let disposed = false
 
 const confirmedVersions = computed(() =>
@@ -60,7 +61,7 @@ async function loadPreview() {
     // 浏览器内置 PDF 阅读器对 blob iframe 的加载在部分环境下会空白。
     previewPages.value = Number(response.headers.get('x-page-count') || 0)
     await response.body?.cancel()
-    previewUrl.value = `/api/resume-versions/${versionId.value}/preview.pdf?template_version_id=${encodeURIComponent(templateVersionId.value)}&t=${Date.now()}#navpanes=0&view=FitH`
+    previewUrl.value = `/api/resume-versions/${versionId.value}/preview.pdf?template_version_id=${encodeURIComponent(templateVersionId.value)}&font_size=${fontSize.value}&t=${Date.now()}#navpanes=0&view=FitH`
   } catch (cause) {
     previewUrl.value = ''
     previewError.value = cause instanceof Error ? cause.message : '预览生成失败'
@@ -111,7 +112,7 @@ async function generate() {
     const response = await fetch(`/api/resume-versions/${versionId.value}/documents`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ template_version_id: templateVersionId.value }),
+      body: JSON.stringify({ template_version_id: templateVersionId.value, options: { font_size: Number(fontSize.value) } }),
     })
     if (!response.ok) throw new Error(await message(response, '提交渲染失败，请稍后重试'))
     const created: DocumentRow = await response.json()
@@ -227,6 +228,15 @@ onBeforeUnmount(() => {
                 </span>
               </button>
             </div>
+          </div>
+
+          <div class="control-block">
+            <label class="control-label" for="doc-font-size">正文字号</label>
+            <el-select id="doc-font-size" v-model="fontSize" @change="loadPreview">
+              <el-option label="紧凑（9.5pt）" value="9.5" />
+              <el-option label="标准（10.5pt）" value="10.5" />
+              <el-option label="宽松（11.5pt）" value="11.5" />
+            </el-select>
           </div>
 
           <el-button type="primary" size="large" class="generate" :disabled="!canGenerate" :loading="generating" @click="generate">

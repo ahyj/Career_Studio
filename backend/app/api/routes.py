@@ -396,14 +396,19 @@ def download_document(did: str, session: Session = Depends(db)):
     return FileResponse(path, media_type="application/pdf", filename=file_row.filename)
 
 @router.get("/resume-versions/{vid}/preview.pdf")
-def preview_pdf(vid: str, template_version_id: str | None = None, session: Session = Depends(db)):
+def preview_pdf(vid: str, template_version_id: str | None = None, font_size: float | None = None, margin_mm: int | None = None, session: Session = Depends(db)):
     """预览=PDF：复用正式渲染器但不写 documents/files，保证预览与导出同源。"""
     if not template_version_id:
         published = list_published_templates(session)
         if not published: err("template_not_found")
         template_version_id = published[0]["version_id"]
+    options = {}
+    if font_size is not None:
+        options["font_size"] = font_size
+    if margin_mm is not None:
+        options["margin_mm"] = margin_mm
     try:
-        data, pages = render_preview(session, owner, vid, template_version_id)
+        data, pages = render_preview(session, owner, vid, template_version_id, options)
     except ValueError as exc: err(str(exc))
     return Response(
         content=data,
