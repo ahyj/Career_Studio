@@ -1,7 +1,9 @@
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
+from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models import AISuggestion, ResumeItem, ResumeVersion, Task
+from app.models import AISuggestion, File, ResumeItem, ResumeVersion, Task
 from app.schemas.common import ItemIn
 from app.services.resumes import confirm as confirm_version, save_items
 from app.tasks.worker import claim, run_once
@@ -226,3 +228,71 @@ def test_ai_failed_run_retry_uses_new_run_and_preserves_old_ledger():
     retried=client.get(f"/api/ai/runs/{retry_id}").json()
     assert retried["id"] != run["id"] and retried["status"] == "queued"
     assert client.get(f"/api/ai/runs/{run['id']}").json()["status"] == "failed"
+
+def test_upload_sanitizes_path_traversal_filename():
+    """场景：x-filename 带多层 Windows/Unix 路径穿越；预期 200、存储键纯随机、只新增预期文件。"""
+    storage_root=settings.storage_dir
+    for raw_name in (r"..\..\..\evil.md", "../../../evil.md"):
+        before={p.name for p in storage_root.iterdir()} if storage_root.exists() else set()
+        response=client.post("/api/files",headers={"x-filename":raw_name,"content-type":"text/markdown"},content=b"# safe")
+        assert response.status_code==200
+        with SessionLocal() as session:
+            row=session.get(File,response.json()["id"]); key,stored_name=row.storage_key,row.filename
+        # 展示名只保留 basename；存储键是 32 位 uuid hex，不含用户输入与路径分隔符。
+        assert stored_name=="evil.md"
+        assert "evil" not in key and ".." not in key and "/" not in key and "\\" not in key
+        stored=storage_root/key
+        assert stored.is_file() and stored.resolve().is_relative_to(storage_root.resolve())
+        # 穿越目标（storage 根下的 evil.md）不得出现，且本次只应新增一个随机键文件。
+        assert not (storage_root/"evil.md").exists()
+        after={p.name for p in storage_root.iterdir()}
+        assert after-before=={key}
+
+def test_upload_rejects_invalid_magic_and_encoding():
+    """场景：伪造 PDF/DOCX 魔数、非 UTF-8 与含 NUL 的 Markdown；预期统一 400 invalid_file 且不落盘、不建 File 行。"""
+    def snapshot():
+        with SessionLocal() as session:
+            files=session.query(File).count()
+        disk=len(list(settings.storage_dir.iterdir())) if settings.storage_dir.exists() else 0
+        return files,disk
+    before=snapshot()
+    for name,body in (("fake.pdf",b"not a pdf"),("fake.docx",b"not a zip archive"),("bad-encoding.md",b"\xff\xfe\xfa"),("nul.md",b"abc\x00def")):
+        response=client.post("/api/files",headers={"x-filename":name},content=body)
+        assert response.status_code==400, name
+        assert response.json()["detail"]["code"]=="invalid_file", name
+    assert snapshot()==before
+
+def test_upload_rejects_oversized_file():
+    """场景：10MB+1 字节；预期 400 invalid_file，在写盘与提取之前拒绝。"""
+    response=client.post("/api/files",headers={"x-filename":"big.md"},content=b"a"*(10*1024*1024+1))
+    assert response.status_code==400
+    assert response.json()["detail"]["code"]=="invalid_file"
+
+def test_upload_truncation_validates_suffix_before_cutting():
+    """场景：超长主干+合法后缀、超长非法后缀；预期前者截断仍保留 .md，后者不得被截断绕过。"""
+    ok=client.post("/api/files",headers={"x-filename":"x"*300+".md"},content=b"# ok")
+    assert ok.status_code==200
+    assert ok.json()["filename"].endswith(".md") and len(ok.json()["filename"])<=120
+    bypass=client.post("/api/files",headers={"x-filename":"x"*117+".md"+"y"*200},content=b"# no")
+    assert bypass.status_code==400
+
+def test_upload_mime_type_follows_extension_not_client_header():
+    """场景：.md 却把 content-type 伪造成 text/html；预期落库 MIME 仍为 text/markdown。"""
+    response=client.post("/api/files",headers={"x-filename":"note.md","content-type":"text/html"},content=b"# note")
+    assert response.status_code==200
+    assert response.json()["mime_type"]=="text/markdown"
+
+def test_storage_path_rejects_non_leaf_keys():
+    """场景：storage_path 收到空键/点/上级/带分隔符的键；预期拒绝，只允许单层文件名。"""
+    from app.api.routes import storage_path
+    for key in ("", ".", "..", "a/b", "a\\b"):
+        with pytest.raises(ValueError):
+            storage_path(key)
+    assert storage_path("a"*32).name=="a"*32
+
+def test_clean_filename_strips_controls_and_caps_length():
+    """场景：文件名含控制字符与超长主干；预期控制字符被去掉、总长≤120 且保留扩展名。"""
+    from app.api.routes import clean_filename
+    assert clean_filename("a\x00b\nc.md", ".md")=="abc.md"
+    long_name=clean_filename("x"*300+".md", ".md")
+    assert len(long_name)<=120 and long_name.endswith(".md")

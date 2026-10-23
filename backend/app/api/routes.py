@@ -17,27 +17,93 @@ from app.services.matching import create_match, get_match, list_jobs, list_match
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 router=APIRouter(); owner=settings.owner_id
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
+
+# 上传白名单与上限集中定义：扩展名决定 MIME 与后续魔数校验分支，避免三处各写一份。
+ALLOWED_UPLOADS={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown"}
+MAX_UPLOAD_BYTES=10*1024*1024
+MAX_FILENAME_LENGTH=120
+
+def clean_filename(raw: str, suffix: str) -> str:
+    """把客户端传来的 x-filename 清洗成可安全落库展示的纯文件名。
+
+    为什么先取 basename：客户端可能把完整路径（含 / 或 \\）塞进请求头，
+    若原样拼进存储路径就会形成路径穿越；存储层只应看到文件名本身。
+    为什么要去控制字符并 strip 首尾空白/点：换行、NUL 等控制字符会污染日志和
+    响应头，首尾的点和空格在 Windows 上会被系统静默裁剪，导致下载名与展示名不一致。
+    suffix 由调用方先用“原始 basename”校验后再传入：如果先截断再取后缀，
+    超长的非法后缀（如 `x.md` + 200 个 y）会被截断成合法 `.md` 从而绕过校验。
+    """
+    name=raw.replace("\\","/").rsplit("/",1)[-1]
+    name="".join(ch for ch in name if ch.isprintable()).strip(" .")
+    if len(name)>MAX_FILENAME_LENGTH:
+        keep=MAX_FILENAME_LENGTH-len(suffix)
+        name=name[:keep]+suffix if keep>0 else ""
+    return name
+
+def storage_path(key: str) -> Path:
+    """把存储键解析为绝对路径，并断言仍在 STORAGE_DIR 之下。
+
+    为什么存储键随机：键不含用户输入，既杜绝路径穿越，也避免同名文件互相覆盖；
+    数据库只存这个随机键，真实路径永不返回给客户端（docs/02 §10.2）。
+    为什么写盘前还要 resolve 校验：这是纵深防御。即使键生成逻辑以后被改坏、
+    历史数据被污染或存在指向目录外的符号链接，也必须在触碰磁盘前拦下，
+    不能让任何读写越过存储根目录。
+    """
+    # 键必须是“单层文件名”：拒绝空键、. / ..、以及带路径分隔符的旧数据/恶意键，
+    # 只靠 resolve 会把根目录或子目录也当作合法目标。
+    if not key or key in {".",".."} or "/" in key or "\\" in key: raise ValueError("storage_path_invalid_key")
+    root=settings.storage_dir.resolve()
+    path=(root/key).resolve()
+    if not path.is_relative_to(root): raise ValueError("storage_path_outside_root")
+    return path
+
+def validate_upload(suffix: str, data: bytes) -> None:
+    """按扩展名校验魔数/结构，避免仅凭扩展名就把任意内容写入存储。
+
+    PDF 只认 `%PDF-`；DOCX 是 ZIP 容器，只认 `PK\\x03\\x04`；MD 必须能按 UTF-8
+    解码且不含 NUL 字节，否则后续提取会得到乱码或二进制污染。
+    """
+    if suffix==".pdf": ok=data.startswith(b"%PDF-")
+    elif suffix==".docx": ok=data.startswith(b"PK\x03\x04")
+    else:
+        try:
+            data.decode("utf-8")
+            ok=b"\x00" not in data
+        except UnicodeDecodeError: ok=False
+    if not ok: err("invalid_file")
+
 @router.post("/files", response_model=FileOut)
 def upload(request: Request, data: bytes = Body(...), session: Session=Depends(db)):
-    filename=request.headers.get("x-filename", "upload.md"); suffix=Path(filename).suffix.lower()
-    allowed={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown"}
-    if suffix not in allowed or len(data)>10*1024*1024: err("invalid_file")
-    if suffix==".pdf" and not data.startswith(b"%PDF"): err("invalid_file_magic")
-    digest=hashlib.sha256(data).hexdigest(); key=f"{uuid4()}-{filename}"; settings.storage_dir.mkdir(exist_ok=True); (settings.storage_dir/key).write_bytes(data)
-    row=File(owner_id=owner,storage_key=key,filename=filename,mime_type=request.headers.get("content-type", allowed[suffix]),size=len(data),sha256=digest); session.add(row); session.flush()
+    raw_name=request.headers.get("x-filename", "upload.md")
+    # 后缀先用原始 basename 校验，再清洗/截断，避免超长非法后缀被截成合法后缀。
+    raw_base=raw_name.replace("\\","/").rsplit("/",1)[-1]
+    suffix=Path(raw_base).suffix.lower()
+    if suffix not in ALLOWED_UPLOADS: err("invalid_file")
+    filename=clean_filename(raw_name, suffix)
+    if not filename or Path(filename).suffix.lower()!=suffix or len(data)>MAX_UPLOAD_BYTES: err("invalid_file")
+    validate_upload(suffix, data)
+    digest=hashlib.sha256(data).hexdigest()
+    # 存储键纯随机，绝不拼接原文件名；客户端文件名只留在 files.filename 供展示。
+    key=uuid4().hex
+    try: target=storage_path(key)
+    except ValueError: err("invalid_file")
+    settings.storage_dir.mkdir(parents=True, exist_ok=True); target.write_bytes(data)
+    # mime_type 以扩展名白名单为准，不信任客户端 content-type，避免落库 text/html 等错配值。
+    row=File(owner_id=owner,storage_key=key,filename=filename,mime_type=ALLOWED_UPLOADS[suffix],size=len(data),sha256=digest); session.add(row); session.flush()
     task=Task(owner_id=owner,kind="extract_file",payload={"file_id":row.id}); session.add(task); session.commit(); session.refresh(row)
     extract_file(session, row, task)
     return row
 def extract_file(session, row, task):
     try:
-        raw=(settings.storage_dir/row.storage_key).read_bytes()
+        # 读取同样走 storage_path：历史数据或异常键也不能越出存储根目录。
+        path=storage_path(row.storage_key); raw=path.read_bytes()
         if row.filename.lower().endswith(".md"): text=raw.decode("utf-8")
         elif row.filename.lower().endswith(".pdf"):
             from pypdf import PdfReader
-            text="\n".join(page.extract_text() or "" for page in PdfReader(str(settings.storage_dir/row.storage_key)).pages)
+            text="\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
         else:
             from docx import Document
-            text="\n".join(p.text for p in Document(str(settings.storage_dir/row.storage_key)).paragraphs)
+            text="\n".join(p.text for p in Document(str(path)).paragraphs)
         session.add(FileText(file_id=row.id,owner_id=owner,text=text,status="succeeded")); task.status="succeeded"; task.result={"file_id":row.id}; session.commit()
     except Exception:
         session.add(FileText(file_id=row.id,owner_id=owner,text="",status="failed",error_code="EXTRACTION_FAILED")); task.status="failed"; task.error_code="EXTRACTION_FAILED"; session.commit()

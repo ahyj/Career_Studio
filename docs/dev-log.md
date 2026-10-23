@@ -72,3 +72,11 @@
 - 验证：锁定环境 `pytest` 13 passed ×2（新增 `test_save_items_rejects_concurrent_confirm` 覆盖“读到 draft 后被并发确认”的不变量）；verifier 独立契约 a–f 全 PASS（旧 revision 不覆盖、confirmed 400 且优先于 revision、多余字段 422、revision 递增、改姓名不丢项目）；前端 `tsc`/`vitest`/`build` 均 exit 0；开发库 5 个 `.db` SHA256 未变。
 - 评审后修复：条件 UPDATE 增加 `status='draft'` 并在 rowcount=0 时重读状态，关闭 confirm/save TOCTOU；`revision` 加 `ge=1`；409 提示补充“本地未保存内容已丢弃”；同步 `docs/02` 错误码与 `docs/契约-S0-API`。
 - 遗留/风险：未做真实并发压测（SQLite BUSY 可能表现为 500，未设 busy_timeout）；draft 条目 ID 每次保存重建（AI/证据只引用 confirmed 快照，当前不受影响，但文档要求“条目 ID 在版本内稳定”，记为待修）；前端 409/400 分支无组件级自动化测试；保存中再次输入可能被静默丢弃、confirm 未等待进行中的保存（Step 2 交互收口时处理）。
+
+## P1-3：上传安全加固（2026-10-23）
+
+- 状态：代码完成；verifier 独立安全探针 PASS、reviewer 结论“可提交、无 P0/P1”，已按评审 P2 加固后提交。
+- 做了什么：`clean_filename`（同时处理 `/`、`\` 的 basename、去控制字符、strip 首尾空白/点、限长 120 保留扩展名）；存储键改为 `uuid4().hex` 纯随机；`storage_path` 用 `resolve() + is_relative_to` 在写盘与提取读取前双重校验；PDF `%PDF-`、DOCX zip 魔数、MD UTF-8 且无 NUL；10MB 与扩展名白名单；新增 4 个测试（穿越文件名、伪造魔数/编码、超限、清洗边界）。
+- 决策：存储键不含用户输入，真实路径永不返回客户端；校验失败统一 `invalid_file`；提取仍同步执行，迁 Worker 留到 Step 1 收口。
+- 验证：verifier 用临时库独立复现 `..\..\evil.md` / `../../evil.md` 落盘在 STORAGE_DIR 内、storage_key 32 位 hex、伪造 PDF/DOCX/MD 均 400、正常 MD 提取成功（44/44 断言）；评审后加固：后缀改用原始 basename 先校验再截断（防超长非法后缀被截成合法后缀）、`mime_type` 以扩展名白名单为准、`storage_path` 拒绝空/点/分隔符键、测试改为断言 storage 根下无 evil.md 且拒绝时不落盘不建行；最终 **20 passed ×2**；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
+- 遗留 P2：请求体在大小校验前已整体读入内存（缺 body 上限）；DOCX 仅魔数、未校验容器结构/宏；`mime_type` 仍取客户端头；先写盘后写 DB 可能留孤儿文件；上传核心逻辑仍在 `routes.py`（分层债务）；缺 `storage_path` 恶意 key 直测；测试断言依赖系统临时父目录不含同名文件，略脆。
