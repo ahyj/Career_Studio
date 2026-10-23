@@ -171,3 +171,11 @@
 - spike 结果：中文 A4 简历（含工作/项目/技能、长中文 bullet）→ **1 页**、75,665 bytes；`java_script_enabled=False` 下 JS 探针文本保持 `ORIGINAL`；`http://example.com/x.png` 请求被拦截；`msyh.ttc`/`simsun.ttc` 字体存在。
 - 结论：Jinja2 + Playwright（系统 Edge）路径可用；PDF 只从 confirmed 版本生成，预览复用同一模板/投影。
 - 风险：系统 Edge/Chrome 升级可能改变分页；Windows 服务权限/无桌面会话启动需验证；字体嵌入未逐字验证；CSS 分页（长表格/双栏断层）需模板回归；Playwright 浏览器下载在受限网络下不可用。
+
+## Step 5a：文档渲染数据层与 PDF 管线（2026-10-23）
+
+- 状态：后端主体完成并提交；前端文档工作室未做（Step 5b）。
+- 做了什么：迁移 0007 新增 `templates`/`template_versions`/`documents` 三表并 seed 两套内置模板（固定 UUID）；模型与 `project_resume` 共享投影（只读 confirmed，缺失模块为空）；`create_document` 校验归属/confirmed/已发布；`render.py` 用 Jinja2（自动转义、CSS `safe`）+ Playwright（JS 禁用、非 file/data 请求拦截、2MB HTML 上限、60s 超时、bundled→Edge→Chrome 回退）；Worker 新增 `document_render`；API 新增 `/templates`、`/resume-versions/{id}/documents`、`/documents`、`/documents/{id}`、`/documents/{id}/pdf`、`/resume-versions/{id}/preview.pdf`。
+- 验证：`pytest` **129 passed**（documents 6 + render 5 新增）；迁移 `0007 → 0006 → 0007` 往返成功；PDF 生成/下载 `%PDF`、页数 ≥1、ready 幂等；开发库 5 个 `.db` SHA256 未变；无新依赖（jinja2/playwright 已在前一提交）。
+- 决策：预览=PDF 且不写 `documents/files`；浏览器回退 Edge/Chrome；模板 seed 固定 UUID（D-16/D-17）。
+- 遗留：前端文档工作室/模板选择/历史下载；`options` 的字号/边距尚未真正生效；`page_count >2` 的提示与“参考值”未做；Worker 失败重试/取消、字体逐字嵌入验证、PDF 内容文本回归未做；部分端点暂无 response_model。

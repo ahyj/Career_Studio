@@ -3,19 +3,22 @@ from html import escape
 from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.core.config import settings
-from app.models import AIRun, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep
+from app.models import AIRun, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
 from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
+from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
+from app.services.documents import create_document, get_document, list_published_templates
+from app.services.render import render_preview
 router=APIRouter(); owner=settings.owner_id
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
 
@@ -325,3 +328,62 @@ def apply_ai(payload: ApplyIn, session: Session = Depends(db)):
     """只创建新 draft，不覆盖基础版本或 confirmed 版本。"""
     try: return apply_suggestions(session, owner, payload.version_id, payload.suggestion_ids)
     except ValueError as exc: err(str(exc))
+
+# ===== Step 5 文档渲染 =====
+
+@router.get("/templates")
+def templates(session: Session = Depends(db)):
+    """列出已发布模板版本；模板全局内置，不区分 owner。"""
+    return list_published_templates(session)
+
+@router.post("/resume-versions/{vid}/documents", response_model=DocumentOut)
+def create_resume_document(vid: str, payload: DocumentCreateIn, session: Session = Depends(db)):
+    """为 confirmed 版本提交 PDF 渲染任务；真正渲染由 Worker 异步执行。"""
+    try:
+        document = create_document(session, owner, vid, payload.template_version_id, payload.options)
+        # documents 与 task 分两次提交：create_document 已校验并落库，任务失败可重试，
+        # 不会出现“文档记录缺失但任务在跑”的孤儿任务。
+        session.add(Task(owner_id=owner, kind="document_render", payload={"document_id": document.id}))
+        session.commit()
+        session.refresh(document)
+        return document
+    except ValueError as exc: err(str(exc))
+
+@router.get("/documents", response_model=list[DocumentOut])
+def list_documents(session: Session = Depends(db)):
+    """按创建时间倒序列出当前用户的文档历史。"""
+    return session.query(Document).filter_by(owner_id=owner).order_by(Document.created_at.desc()).all()
+
+@router.get("/documents/{did}", response_model=DocumentOut)
+def read_document(did: str, session: Session = Depends(db)):
+    document = get_document(session, owner, did)
+    if not document: err("document_not_found", 404)
+    return document
+
+@router.get("/documents/{did}/pdf")
+def download_document(did: str, session: Session = Depends(db)):
+    """下载 ready 文档的 PDF；未完成返回 409，避免前端拿到半成品。"""
+    document = get_document(session, owner, did)
+    if not document: err("document_not_found", 404)
+    if document.status != "ready" or not document.file_id: err("document_not_ready", 409)
+    file_row = session.get(File, document.file_id)
+    if file_row is None: err("document_file_missing", 404)
+    path = storage_path(file_row.storage_key)
+    if not path.exists(): err("document_file_missing", 404)
+    return FileResponse(path, media_type="application/pdf", filename=file_row.filename)
+
+@router.get("/resume-versions/{vid}/preview.pdf")
+def preview_pdf(vid: str, template_version_id: str | None = None, session: Session = Depends(db)):
+    """预览=PDF：复用正式渲染器但不写 documents/files，保证预览与导出同源。"""
+    if not template_version_id:
+        published = list_published_templates(session)
+        if not published: err("template_not_found")
+        template_version_id = published[0]["version_id"]
+    try:
+        data, pages = render_preview(session, owner, vid, template_version_id)
+    except ValueError as exc: err(str(exc))
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "inline; filename=\"preview.pdf\"", "X-Page-Count": str(pages)},
+    )

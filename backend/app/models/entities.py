@@ -81,3 +81,24 @@ class AIRunStep(Base):
 class AISuggestion(Base):
     __tablename__ = "ai_suggestions"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); run_id: Mapped[str] = mapped_column(ForeignKey("ai_runs.id"), index=True); item_id: Mapped[str] = mapped_column(String(36)); field: Mapped[str] = mapped_column(String(100), default="text"); requirement_id: Mapped[str|None] = mapped_column(String(36), nullable=True); suggestion_type: Mapped[str] = mapped_column(String(20), default="rewrite"); before_text: Mapped[str] = mapped_column(Text); after_text: Mapped[str] = mapped_column(Text); rationale: Mapped[str] = mapped_column(Text); evidence_ids: Mapped[list] = mapped_column(JSON); risk: Mapped[str] = mapped_column(String(20)); fact_adding: Mapped[bool] = mapped_column(Boolean, default=False); fact_confirmed: Mapped[bool] = mapped_column(Boolean, default=False); audit_status: Mapped[str] = mapped_column(String(20)); audit_report: Mapped[dict] = mapped_column(JSON, default=dict); decision: Mapped[str|None] = mapped_column(String(20), nullable=True); edited_text: Mapped[str|None] = mapped_column(Text, nullable=True); applied_version_id: Mapped[str|None] = mapped_column(String(36), nullable=True)
+
+
+class Template(Base):
+    """简历模板（名称/描述）；具体 HTML/CSS 在 TemplateVersion。"""
+    __tablename__ = "templates"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); name: Mapped[str] = mapped_column(String(200)); description: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    versions: Mapped[list["TemplateVersion"]] = relationship(cascade="all, delete-orphan", back_populates="template")
+
+
+class TemplateVersion(Base):
+    """模板版本；published=True 才可被文档选择，发布后不可原地修改。"""
+    __tablename__ = "template_versions"
+    __table_args__ = (UniqueConstraint("template_id", "number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); template_id: Mapped[str] = mapped_column(ForeignKey("templates.id"), index=True); number: Mapped[int] = mapped_column(Integer); layout: Mapped[str] = mapped_column(String(20)); html: Mapped[str] = mapped_column(Text); css: Mapped[str] = mapped_column(Text); published: Mapped[bool] = mapped_column(Boolean, default=False); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    template: Mapped[Template] = relationship(back_populates="versions")
+
+
+class Document(Base):
+    """一次 PDF 生成记录：只引用 confirmed 版本/模板版本/文件，不复制简历正文。"""
+    __tablename__ = "documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True); resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id"), index=True); template_version_id: Mapped[str] = mapped_column(ForeignKey("template_versions.id")); file_id: Mapped[str|None] = mapped_column(ForeignKey("files.id"), nullable=True); status: Mapped[str] = mapped_column(String(20), default="queued"); page_count: Mapped[int|None] = mapped_column(Integer, nullable=True); options: Mapped[dict] = mapped_column(JSON, default=dict); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); ready_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True)
