@@ -179,3 +179,11 @@
 - 验证：`pytest` **129 passed**（documents 6 + render 5 新增）；迁移 `0007 → 0006 → 0007` 往返成功；PDF 生成/下载 `%PDF`、页数 ≥1、ready 幂等；开发库 5 个 `.db` SHA256 未变；无新依赖（jinja2/playwright 已在前一提交）。
 - 决策：预览=PDF 且不写 `documents/files`；浏览器回退 Edge/Chrome；模板 seed 固定 UUID（D-16/D-17）。
 - 遗留：前端文档工作室/模板选择/历史下载；`options` 的字号/边距尚未真正生效；`page_count >2` 的提示与“参考值”未做；Worker 失败重试/取消、字体逐字嵌入验证、PDF 内容文本回归未做；部分端点暂无 response_model。
+
+## Step 5b：文档工作室前端（2026-10-23）
+
+- 状态：完成并提交；`tsc --noEmit` / `vitest`（8 passed）/ `vite build` 全 0；Playwright 手动冒烟通过。
+- 做了什么：新增 `/documents` 路由与导航“文档”；`Documents.vue` 用 Element Plus（Select/Button/Tag/Alert/Empty/Skeleton）；模板卡片（单栏/双栏小样）；预览=PDF（同源 `preview.pdf` + `#navpanes=0&view=FitH`）；生成→1.2s 轮询→ready 提示→历史列表→下载；loading/empty/error/success/disabled 五态；窄屏响应式、键盘 focus、`prefers-reduced-motion`。
+- 冒烟证据：临时库 + 临时存储 + 后端 8000 + Vite 5173，Chromium（Chrome 通道）打开 `/documents`：2 个模板、1 个确认版本、预览 1 页；点击“生成 PDF”→Worker 渲染→历史“已生成 1 页”；PDF 中文正常（张明/示例科技/技能标签），无 JS/网络错误（仅 favicon 404）。
+- 决策：iframe 直接指向同源预览 API，不用 blob URL——blob iframe 在部分 Chromium/headless 环境中会空白；PDF 交给浏览器内置阅读器。
+- 遗留：无组件单测（Step 7 e2e 补）；系统 Edge headless 下 PDF 阅读器空白（Chrome/正常浏览器正常，需在目标浏览器复验）；`options` 未生效；历史只显示模板 ID 前缀；>2 页提示未做。
