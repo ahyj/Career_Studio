@@ -215,13 +215,15 @@ def decide(db, owner, suggestion_id, decision, edited_text=None, fact_confirmed=
         raise ValueError("ai_suggestion_not_found")
     if decision not in {"accepted", "modified", "rejected"}:
         raise ValueError("invalid_ai_decision")
+    # 审计阻断优先于 none：blocked 是“内容有事实风险”的强结论，
+    # 先报 ai_blocked_by_audit 比只说“不能接受 none”信息量更大（§10.3 规则 12）。
+    if suggestion.audit_status == "blocked" and decision != "rejected":
+        raise ValueError("ai_blocked_by_audit")
     # none 表示“信息不足/不建议改”，本身没有可接受或可修改的新文本；
     # 若允许接受，前端会显示一条“已接受但没有改动”的建议，应用时还会生成空转 draft，
     # 因此 none 只能被显式拒绝（用户确认“这条不改”）。
     if suggestion.suggestion_type == "none" and decision != "rejected":
         raise ValueError("ai_none_not_acceptable")
-    if suggestion.audit_status == "blocked" and decision != "rejected":
-        raise ValueError("ai_blocked_by_audit")
     if suggestion.decision is not None:
         raise ValueError("ai_decision_already_recorded")
     if suggestion.fact_adding and decision != "rejected" and not fact_confirmed:
@@ -241,9 +243,9 @@ def apply_suggestions(db, owner, version_id, suggestion_ids):
     if not source or len(set(suggestion_ids)) != len(suggestion_ids):
         raise ValueError("confirmed_version_required")
     suggestions = db.query(AISuggestion).join(AIRun).filter(AISuggestion.id.in_(suggestion_ids), AIRun.owner_id == owner, AIRun.status == "succeeded").all()
+    # 过滤 none 是纵深防御：正常路径已在 decide 拒绝接受 none，
+    # 但历史数据或手工写库仍可能留下“已接受”的 none，若放行只会生成一个内容不变的空转 draft。
     if len(suggestions) != len(suggestion_ids) or any(s.decision not in {"accepted", "modified"} or s.audit_status == "blocked" or s.suggestion_type == "none" or (s.fact_adding and not s.fact_confirmed) or s.applied_version_id for s in suggestions):
-        # 过滤 none 是纵深防御：正常路径已在 decide 拒绝接受 none，
-        # 但历史数据或手工写库仍可能留下“已接受”的 none，若放行只会生成一个内容不变的空转 draft。
         raise ValueError("ai_suggestion_not_applicable")
     runs = {run.id: run for run in db.query(AIRun).filter(AIRun.id.in_({s.run_id for s in suggestions})).all()}
     preparation = db.query(AIPreparation).filter_by(id=next(iter(runs.values())).preparation_id, owner_id=owner).first() if len(runs) == 1 else None

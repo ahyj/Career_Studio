@@ -6,7 +6,7 @@
 from typing import Literal
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class PreparationIn(BaseModel):
@@ -68,11 +68,15 @@ class SuggestionQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item_id: str | None = None
     question: str = Field(min_length=1, max_length=1000)
-    # §5.4 示例只含 requirement_id + question、没有 rationale，§10.2 也未定义该字段，
-    # 故本次只按 §10.2 放松 rationale 必填；§5.4 的 requirement_id 与后端 item_id
-    # 命名差异属遗留问题，本次不处理，避免一次改动同时动契约和字段语义。
-    # 可选不等于可空串：给了 rationale 就必须是能解释提问理由的非空文本。
+    # §10.2 未定义 questions 属性；按 §5.4 示例放松 rationale，requirement_id 差异另记。
+    # 可选但空串等价于未提供：给了 rationale 就必须是能解释提问理由的非空文本。
     rationale: str | None = Field(default=None, min_length=1, max_length=1000)
+
+    @field_validator("rationale", mode="before")
+    @classmethod
+    def _empty_rationale_to_none(cls, value):
+        """把空串归一化为 None，符合 §10.2“可选 string”的语义。"""
+        return None if value == "" else value
 
 
 class NoSuggestion(BaseModel):
@@ -89,10 +93,15 @@ class AuditViolation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=1, max_length=80)
     field: str = Field(min_length=1, max_length=100)
-    # §10.2 中 value 可选，只记录触发违规的片段；§8.7 示例 value="40%"。
-    # 可选但拒绝空串：省略 value 表示“没有具体片段”，而 "" 是“给了片段却为空”，
-    # 后者既无法定位问题，也会让审计记录出现无意义字段，故按非法输入处理。
+    # §10.2 中 value 是可选 string，只记录触发违规的片段；§8.7 示例 value="40%"。
+    # 空串等价于没有具体片段，统一归一化为 None；超过 200 字符仍按非法输入拒绝。
     value: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _empty_value_to_none(cls, value):
+        """把空串归一化为 None，避免审计记录出现无法定位问题的空字段。"""
+        return None if value == "" else value
     message: str = Field(min_length=1, max_length=500)
     severity: Literal["low", "medium", "high"]
 

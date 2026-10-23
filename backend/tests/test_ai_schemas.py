@@ -2,7 +2,7 @@
 
 只验证 Pydantic 模型本身，不启动 FastAPI、不建库、不调用 Dify：
 - 覆盖 docs/03 §10.2 与 §5.4/§8.7 对齐的改动（suggestion_type 必填且含 none、
-  AuditViolation.value 可选但拒空串、SuggestionQuestion.rationale 可选但拒空串）；
+  AuditViolation.value 与 SuggestionQuestion.rationale 可选且空串归一化为 None）；
 - 同时守住 extra="forbid"、长度上限和必填字段不被放松。
 """
 import pytest
@@ -100,12 +100,12 @@ def test_audit_violation_without_value_is_accepted():
     assert violation.value is None
 
 
-def test_audit_violation_rejects_empty_value():
-    """场景：value 给了空串；预期按 min_length=1 拒绝，空串不等于省略。"""
-    with pytest.raises(ValidationError):
-        AuditViolation.model_validate(
-            {"code": "number_not_in_source", "field": "after", "value": "", "message": "空片段", "severity": "high"}
-        )
+def test_audit_violation_normalizes_empty_value_to_none():
+    """场景：value 给了空串；预期归一化为 None，不因 min_length=1 抛错。"""
+    violation = AuditViolation.model_validate(
+        {"code": "number_not_in_source", "field": "after", "value": "", "message": "空片段", "severity": "high"}
+    )
+    assert violation.value is None
 
 
 def test_audit_violation_accepts_value_at_max_length():
@@ -116,10 +116,16 @@ def test_audit_violation_accepts_value_at_max_length():
     assert len(violation.value) == 200
 
 
-def test_suggestion_question_rejects_empty_rationale():
-    """场景：问题显式给出 rationale=""；预期拒绝，可选字段也不接受空串。"""
+def test_suggestion_question_normalizes_empty_rationale_to_none():
+    """场景：问题显式给出 rationale=""；预期归一化为 None，不再抛错。"""
+    question = SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": ""})
+    assert question.rationale is None
+
+
+def test_suggestion_question_rejects_too_long_rationale():
+    """场景：rationale 超过 1000 字符上限；预期仍拒绝，归一化不放松长度约束。"""
     with pytest.raises(ValidationError):
-        SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": ""})
+        SuggestionQuestion.model_validate({"question": "你是否带过 10 人以上团队？", "rationale": "x" * 1001})
 
 
 def test_suggestion_question_rejects_unknown_field():

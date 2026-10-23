@@ -7,7 +7,7 @@ from app.models import AISuggestion, File, ResumeItem, ResumeVersion, Task
 from app.schemas.common import ItemIn
 from app.services.resumes import confirm as confirm_version, save_items
 from app.tasks.worker import claim, run_once
-from app.services.ai import decide, retry_run, run_ai
+from app.services.ai import cancel_run, decide, retry_run, run_ai
 from app.integrations.dify import DifyError, MockDifyClient
 client=TestClient(app)
 def test_health(): assert client.get("/health").json()=={"status":"ok"}
@@ -260,6 +260,12 @@ def test_ai_failed_run_retry_uses_new_run_and_preserves_old_ledger():
     retried=client.get(f"/api/ai/runs/{retry_id}").json()
     assert retried["id"] != run["id"] and retried["status"] == "queued"
     assert client.get(f"/api/ai/runs/{run['id']}").json()["status"] == "failed"
+    # 本用例只验证重试会新增 queued run；不取消会把 queued 任务留在共享临时库，
+    # 后续 run_once 可能先领取它，导致断言落到错误运行。
+    # 移除条件：测试改为每个用例独立数据库/事务，或 run_once 支持按 run_id 限定。
+    with SessionLocal() as session:
+        cancel_run(session, "local-owner", retry_id)
+    assert client.get(f"/api/ai/runs/{retry_id}").json()["status"] == "cancelled"
 
 def test_ai_none_suggestion_cannot_be_accepted_or_applied():
     """场景：Mock 运行后把一条建议改成 none；预期接受 400、应用 400、只能拒绝，GET 返回 suggestion_type。"""
@@ -271,7 +277,7 @@ def test_ai_none_suggestion_cannot_be_accepted_or_applied():
     client.post(f"/api/resume-versions/{version['id']}/confirm")
     preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[item["id"] for item in saved["items"]],"confirmed":True}).json()
     run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
-    # 直接执行本次 run：前面的重试用例会留下 queued 任务，run_once 可能先领取到它。
+    # 直接执行本次 run，避免 run_once 领取共享临时库中其他 queued 任务。
     with SessionLocal() as session:
         run_ai(session,"local-owner",run["id"],client=MockDifyClient())
     detail=client.get(f"/api/ai/runs/{run['id']}").json()
@@ -295,6 +301,50 @@ def test_ai_none_suggestion_cannot_be_accepted_or_applied():
     assert client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"rejected"}).status_code==200
     # 守卫只作用于 none 那条，其他建议仍可正常接受。
     assert client.post(f"/api/ai/suggestions/{other['id']}/decision",json={"decision":"accepted"}).status_code==200
+
+def test_ai_none_from_mock_output_reaches_ledger_and_blocks_accept():
+    """场景：Dify 输出第一条建议为 none；预期 run 成功、GET 与 DB 均保留 none，接受 400。"""
+    resume=client.post("/api/resumes",json={"title":"None data link"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
+        {"item_type":"project","data":{"text":"保留原文"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved["items"][0]["id"]],"confirmed":True}).json()
+    run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
+    # 直接执行本次 run，避免 run_once 领取共享临时库中其他 queued 任务。
+    with SessionLocal() as session:
+        run_ai(session,"local-owner",run["id"],client=MockDifyClient(none_first_item=True))
+    detail=client.get(f"/api/ai/runs/{run['id']}").json()
+    assert detail["status"]=="succeeded"
+    target=detail["suggestions"][0]
+    assert target["suggestion_type"]=="none"
+    # 这条 DB 断言守住 services/ai.py 的落库赋值：漏写 suggestion_type 会退回模型默认 rewrite。
+    with SessionLocal() as session:
+        assert session.get(AISuggestion,target["id"]).suggestion_type=="none"
+    accepted=client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"accepted"})
+    assert accepted.status_code==400 and accepted.json()["detail"]["code"]=="ai_none_not_acceptable"
+
+
+def test_ai_blocked_none_reports_audit_block_before_none():
+    """场景：建议同时 audit_status=blocked 且 suggestion_type=none；预期先报审计阻断，拒绝仍可记录。"""
+    resume=client.post("/api/resumes",json={"title":"Blocked none"}).json(); version=resume["versions"][0]
+    saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
+        {"item_type":"project","data":{"text":"保留原文"}},
+    ]}).json()
+    client.post(f"/api/resume-versions/{version['id']}/confirm")
+    preparation=client.post(f"/api/ai/preparations?version_id={version['id']}",json={"item_ids":[saved["items"][0]["id"]],"confirmed":True}).json()
+    run=client.post("/api/ai/runs",json={"preparation_id":preparation["id"]}).json()
+    with SessionLocal() as session:
+        run_ai(session,"local-owner",run["id"],client=MockDifyClient(none_first_item=True))
+    detail=client.get(f"/api/ai/runs/{run['id']}").json()
+    target=detail["suggestions"][0]
+    with SessionLocal() as session:
+        session.get(AISuggestion,target["id"]).audit_status="blocked"
+        session.commit()
+    accepted=client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"accepted"})
+    assert accepted.status_code==400 and accepted.json()["detail"]["code"]=="ai_blocked_by_audit"
+    assert client.post(f"/api/ai/suggestions/{target['id']}/decision",json={"decision":"rejected"}).status_code==200
+
 
 def test_upload_sanitizes_path_traversal_filename():
     """场景：x-filename 带多层 Windows/Unix 路径穿越；预期 200、存储键纯随机、只新增预期文件。"""

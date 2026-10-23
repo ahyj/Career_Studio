@@ -133,3 +133,10 @@
 - 决策（用户暂离期间自主）：否定误判、空格否定、尾标点等 P1 必须闭环后才提交；要求侧修饰语 partial、年限/学历层级/连词嵌入、跨分句否定等不再扩规则引擎，统一记入 docs/02 §7.11 与 docs/08 §3.1 已知限制。
 - 验证：锁定环境 `pytest` 91 passed ×2；matching 54 passed；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端改动。
 - 遗留：跨分句否定仍有双向误差；要求侧“非常熟悉Python”vs 简历 Python 为 partial；年限/学历/语言等级/数字未结构化；连词嵌入词（参与/及时/和谐）可能拆错；`str(item.data)` 可能命中 JSON key；ALIASES/QUALIFIERS 硬编码（P04）。
+
+## P1-6b2：none 数据链路与 AI 守卫补强（2026-10-23）
+
+- 状态：完成并提交；verifier PASS（**94 passed ×2**；变异验证：删除 `services/ai.py` 落库 `suggestion_type` 赋值后新用例必失败；探针全 PASS；无 queued 残留）。
+- 做了什么：`MockDifyClient(none_first_item=True)` 可产出 none；新增 API 用例覆盖 Dify 输出→Schema→落库→GET→decide 的完整链路（accepted 400 `ai_none_not_acceptable`）；`decide()` 把 `audit_status=="blocked"` 判断移到 none 之前（§10.3 规则 12），blocked+none accepted 返回 `ai_blocked_by_audit`；`AuditViolation.value`/`SuggestionQuestion.rationale` 空串归一化为 `None`（仍拒超长）；重试用例取消遗留 queued run；修正两处注释。
+- 验证：94 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端/docs 改动。
+- 遗留：测试仍是会话级共享临时库，新增“只建 run 不执行”的用例仍可能串扰，后续改 per-test DB/事务（P2）；空串→None 是对既有“空串即拒绝”的语义放宽，与 docs/03 §10.2 一致。
