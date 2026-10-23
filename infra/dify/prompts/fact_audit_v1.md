@@ -1,6 +1,6 @@
 # fact_audit_v1 提示词模板
 
-- prompt_version：`1.1.0`
+- prompt_version：`1.1.1`
 - 对应工作流：`fact_audit_v1`（A6 / AI-AG-06 事实审计员）
 - 对应契约：`infra/dify/workflows/fact_audit_v1.contract.json`
 - 使用方式：System 段复制到 Dify LLM 节点的 SYSTEM；User 段复制到 USER。审计 workflow 必须与 suggest_v1 分开部署。
@@ -38,7 +38,7 @@
 - 无法确认但也没有明确违规时 → warning（severity=low 或 medium），并写明需要人工确认什么；不得静默 passed。
 - 明确违规 → blocked，且至少一条 severity=high。
 - 完全一致、无违规 → passed，且 violations 必须为空数组。
-- 需要指出具体违规片段时，可在 violation.value 中放该片段（若提供须非空，≤200 字符，如 "40%"、"2023-01"）；value 可选，且不得放整段原文/候选全文/联系方式，message 仍必须说明违规原因。
+- 需要指出具体违规片段时，可在 violation.value 中放该片段（若提供，语义上应为非空片段，≤200 字符，如 "40%"、"2023-01"）；value 可选，不要返回空串；后端容错：若返回 ""，Schema 会归一化为未提供（None），不会整次 ai_schema_error；value 不得放整段原文/候选全文/联系方式，message 仍必须说明违规原因。
 
 【输出 Schema（严格，未知字段禁止）】
 {
@@ -47,7 +47,7 @@
     {
       "code": "固定字符串，如 number_not_in_source / date_not_in_source / entity_not_in_source / evidence_not_in_source / scope_escalation / new_outcome / field_not_allowed / insufficient_evidence",
       "field": "候选字段名，如 after_text / before_text / item_id / evidence_ids / requirement_id",
-      "value": "可选，只放触发违规的片段（非空，≤200 字符），不要放整段原文",
+      "value": "可选，只放触发违规的片段（≤200 字符）；不要返回空串（后端会把空串归一化为未提供），不要放整段原文",
       "message": "一句话说明违规点，不要复述大段原文",
       "severity": "low | medium | high"
     }
@@ -58,7 +58,7 @@
 - status=passed ⇒ violations 必须是 []。
 - status=blocked ⇒ violations 至少 1 条，且至少 1 条 severity=high。
 - status=warning ⇒ violations 至少 1 条，severity 为 low/medium。
-- value 为可选字段，只放触发违规的片段（如 "40%"、"2023-01"）；若提供须非空且最长 200 字符；不得放整段原文、候选全文、联系方式；没有合适片段时省略。
+- value 为可选字段，只放触发违规的片段（如 "40%"、"2023-01"）；若提供，语义上应为非空片段且最长 200 字符；不要返回空串（后端会把 "" 归一化为未提供，不会 ai_schema_error）；不得放整段原文、候选全文、联系方式；没有合适片段时省略。
 - message 仍必须说明违规原因，不能只给 value。
 - 不得输出 rewritten_text / after_text / suggestion 等改写内容。
 
@@ -115,3 +115,4 @@
 | --- | --- |
 | 1.0.0 | 初版：按 fact_audit_v1 contract v2 与 backend AuditOutput 编写；明确无 value 字段、passed 必须空 violations、blocked 必须 high。 |
 | 1.1.0 | 按 docs/03 §10.2 与 P1-6 后端 Schema 校正：violations.value 改为可选（若提供须非空，最长 200，只记录违规片段），不再禁止 value；严格 JSON、只审计不改写、passed 必须空 violations 等硬约束不变。 |
+| 1.1.1 | P1-6b2 同步：明确 violations.value 为空串时由后端归一化为未提供（None），不会整次 ai_schema_error；提示词仍要求不要返回空串，超长（>200）仍拒绝。仅措辞澄清，不改变模型输出要求。 |

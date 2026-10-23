@@ -161,7 +161,8 @@
     "notes": [
       "顶层只允许 suggestions / questions / no_suggestion 三个键；多一个键即 ai_schema_error。",
       "suggestion 不允许 audit_status、score、id 等后端派生字段；audit_status 由 A6 写回。",
-      "questions 的 rationale 为可选字段（docs §10.2 未定义；P1-6 已按文档把 backend SuggestionQuestion.rationale 改为可选，若提供须非空，最长 1000）。",
+      "questions 的 rationale 为可选字段（docs §10.2 未定义；P1-6 已按文档把 backend SuggestionQuestion.rationale 改为可选）。若提供，语义上应为非空文本（提示词仍要求不要返回空串），最长 1000；后端容错：Dify 返回空串时，Schema 的 field_validator(mode=\"before\") 会归一化为 None（未提供），不会整次 ai_schema_error；超长（>1000）仍拒绝。",
+      "json_schema 中 questions[].rationale 的 minLength=1 仅约束“有值时”的 Dify 输出；后端会把空串归一化为未提供，不因 minLength 报错。",
       "suggestion_type 含 docs §10.2 的 none；none = 信息不足/不建议改，仍须返回完整结构化 suggestion，after_text 与 before_text 一致、fact_adding=false，并在 rationale 说明原因。",
       "none 不放宽任何守卫：before_text 仍须逐字符一致，evidence_ids 仍须包含 item_id，数字/日期序列仍须一致，不得借 none 新增事实。",
       "evidence_ids 只能放 items 中的简历条目 ID；不能放 job.requirements[].id（docs §5.4 示例中的 req_03 会被后端 _guard 阻断），岗位要求用独立 requirement_id。"
@@ -288,7 +289,7 @@
     },
     {
       "contract_version": "3",
-      "note": "按 docs/03 §10.2 与 P1-6 后端 Schema 对齐：suggestion_type 增加 none（信息不足/不建议改仍返回结构化条目）；questions.rationale 改为可选（若提供须非空，最长 1000）。严格 JSON、证据/数字日期/长度守卫不放松。"
+      "note": "按 docs/03 §10.2 与 P1-6 后端 Schema 对齐：suggestion_type 增加 none（信息不足/不建议改仍返回结构化条目）；questions.rationale 改为可选。P1-6b2 补充：空串由 field_validator(mode=\"before\") 归一化为 None（未提供），提示词仍要求不要返回空串，超长（>1000）仍拒绝。严格 JSON、证据/数字日期/长度守卫不放松。"
     }
   ]
 }

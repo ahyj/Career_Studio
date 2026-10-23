@@ -140,3 +140,11 @@
 - 做了什么：`MockDifyClient(none_first_item=True)` 可产出 none；新增 API 用例覆盖 Dify 输出→Schema→落库→GET→decide 的完整链路（accepted 400 `ai_none_not_acceptable`）；`decide()` 把 `audit_status=="blocked"` 判断移到 none 之前（§10.3 规则 12），blocked+none accepted 返回 `ai_blocked_by_audit`；`AuditViolation.value`/`SuggestionQuestion.rationale` 空串归一化为 `None`（仍拒超长）；重试用例取消遗留 queued run；修正两处注释。
 - 验证：94 passed ×2；开发库 5 个 `.db` SHA256 未变；无依赖/迁移/前端/docs 改动。
 - 遗留：测试仍是会话级共享临时库，新增“只建 run 不执行”的用例仍可能串扰，后续改 per-test DB/事务（P2）；空串→None 是对既有“空串即拒绝”的语义放宽，与 docs/03 §10.2 一致。
+
+## Dify 资产空串语义同步（2026-10-23）
+
+- 状态：完成并提交（仅 `infra/dify/**`）。
+- 做了什么：README/contracts/prompts/specs/eval 统一为“`value`/`rationale` 可选；若提供语义上应为非空；后端把空串归一化为未提供（None），不整次 `ai_schema_error`；超长仍拒绝（>200/>1000）”；prompt 版本 1.1.0→1.1.1；fact_audit eval 新增空串归一化正例（4 正/6 反），suggest 4 正/5 反。
+- 决策：保留 JSON Schema 的 `minLength`（仅约束“有值时”的 Dify 输出），并在 notes 说明后端容错；历史 changelog 行保留原表述作为历史。
+- 验证：8 个 JSON 可解析；Pydantic 实测 `value=""→None`、`rationale=""→None`、超长拒绝；case id 唯一且满足 ≥2 正/2 反。
+- 未验证：真实 Dify 需重新粘贴 1.1.1 prompt 并重跑评估；DSL 仍待回填；jd/resume 未接入后端。

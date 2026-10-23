@@ -6,7 +6,7 @@
 > - 未调用真实 Dify / 云模型；未写入任何密钥、真实简历或真实 JD 正文。
 > - 所有 `<workflow>.dsl.yml` **待用户从 Dify 导出后回填**；仓库内没有伪造 DSL。
 > - `suggest_v1`、`fact_audit_v1` 的后端调用路径已在 `backend/app/integrations/dify.py` 映射；`jd_extract_v1`、`resume_extract_v1` 尚未接入后端（详见“已知差异与对齐风险”）。
-> - `suggest_v1`/`fact_audit_v1` 契约已按 docs/03 §10.2 与 P1-6 后端 Schema 校正（suggestion_type=none、question rationale 可选、audit value 可选）。
+> - `suggest_v1`/`fact_audit_v1` 契约已按 docs/03 §10.2 与 P1-6/P1-6b2 后端 Schema 校正（suggestion_type=none、question rationale 可选、audit value 可选；`value`/`rationale` 的空串由后端归一化为未提供）。
 > - 本次只改 `infra/dify/**`，未 commit。
 
 ---
@@ -46,7 +46,7 @@ infra/dify/
 
 - 工作流名：`<task>_v1`，如 `suggest_v1`；破坏性变更才升 `_v2`。
 - 运行版本串：`<workflow>@YYYY-MM-DD`，如 `suggest_v1@2026-10-23`；写入 `ai_runs.workflow_version` / `ai_run_steps.workflow_version`。
-- 契约版本：`contract_version` 独立于 workflow 版本；`suggest_v1`/`fact_audit_v1` 已从 v1（初版）→ v2（补齐结构）→ v3（按 docs/03 §10.2 对齐 P1-6：none、question rationale 可选、audit value 可选），不改 workflow 名。
+- 契约版本：`contract_version` 独立于 workflow 版本；`suggest_v1`/`fact_audit_v1` 已从 v1（初版）→ v2（补齐结构）→ v3（按 docs/03 §10.2 对齐 P1-6：none、question rationale 可选、audit value 可选；P1-6b2 起空串归一化为未提供），不改 workflow 名。
 
 ---
 
@@ -55,7 +55,7 @@ infra/dify/
 | 编号 | workflow | task_type | MVP 状态 | 后端调用 | 契约 | Prompt | Spec | Eval | DSL |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | WF-04 | `suggest_v1` | `suggest` | **必须** | 已映射（`DifyClient`） | ✅ v3 | ✅ | ✅ | ✅ 4 正/5 反 | 待回填 |
-| A6 | `fact_audit_v1` | `audit` | **必须** | 已映射（独立调用） | ✅ v3 | ✅ | ✅ | ✅ 3 正/6 反 | 待回填 |
+| A6 | `fact_audit_v1` | `audit` | **必须** | 已映射（独立调用） | ✅ v3 | ✅ | ✅ | ✅ 4 正/6 反 | 待回填 |
 | WF-02 | `jd_extract_v1` | `extract_requirements` | **必须** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/5 反 | 待回填 |
 | WF-01 | `resume_extract_v1` | `extract_resume` | **可延期，先留契约** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/4 反 | 待回填（可延期） |
 
@@ -100,7 +100,7 @@ infra/dify/
 }
 ```
 
-关键点：`suggestion_type=none` 表示信息不足/不建议改，仍须返回完整结构化 suggestion（`after_text` 与 `before_text` 一致、`fact_adding=false`、rationale 说明原因），不得借 none 省略必填字段或新增事实。`questions[].rationale` 可选；若提供须非空，最长 1000；`suggestions[].rationale` 仍必填。`evidence_ids` **只能放简历条目 ID**，不能放 `req_...`；`requirement_id` 是独立字段。`before_text` 必须是 `items[item_id].data[field]` 的逐字符副本，且该字段必须是字符串。详见契约 `output_invariants`。
+关键点：`suggestion_type=none` 表示信息不足/不建议改，仍须返回完整结构化 suggestion（`after_text` 与 `before_text` 一致、`fact_adding=false`、rationale 说明原因），不得借 none 省略必填字段或新增事实。`questions[].rationale` 为**可选**；若提供，语义上应为非空文本（提示词仍要求不要返回空串），最长 1000；**后端容错**：Dify 若返回 `""`，Schema 的 `field_validator(mode="before")` 会归一化为“未提供（`None`）”，不会整次 `ai_schema_error`；超长（>1000）仍拒绝。`suggestions[].rationale` 仍必填。`evidence_ids` **只能放简历条目 ID**，不能放 `req_...`；`requirement_id` 是独立字段。`before_text` 必须是 `items[item_id].data[field]` 的逐字符副本，且该字段必须是字符串。详见契约 `output_invariants`。
 
 ### 3.2 `fact_audit_v1`（A6）
 
@@ -124,7 +124,7 @@ infra/dify/
 }
 ```
 
-关键点：`passed` 必须 `violations=[]`；`blocked` 至少一条 `high`；`value` 可选，若提供须非空且只记录触发违规的片段（如 `40%`，≤200 字符），不得放整段原文/候选全文，缺省合法。
+关键点：`passed` 必须 `violations=[]`；`blocked` 至少一条 `high`；`value` 为**可选**，若提供，语义上应为非空片段（提示词仍要求不要返回空串），只记录触发违规的片段（如 `40%`，≤200 字符），不得放整段原文/候选全文，缺省合法；**后端容错**：Dify 若返回 `""`，Schema 的 `field_validator(mode="before")` 会归一化为“未提供（`None`）”，不会整次 `ai_schema_error`；超长（>200）仍拒绝。
 
 ### 3.3 `jd_extract_v1`（WF-02）
 
@@ -309,6 +309,7 @@ infra/dify/
 - [ ] `DIFY_AUDIT_*` 四项配置齐全。
 - [ ] 干净候选 → `passed` 且 `violations=[]`。
 - [ ] 新增 40% 的候选 → `blocked`，`violations[].code` 可读，`value` 可为 `"40%"`。
+- [ ] `violations[].value=""` 的容错输出 → 后端归一化为 `None`（未提供），不产生 `ai_schema_error`；`value` 超长（>200）仍拒绝。
 - [ ] `status=passed` + 非空 violations 的坏输出 → 后端 `ai_schema_error`。
 - [ ] 停用审计（或填错 Key）→ 整个 AI 运行 failed，不留下可应用建议（fail-closed）。
 
@@ -344,15 +345,16 @@ infra/dify/
    - `backend/app/schemas` 没有 JD/简历抽取输出模型；`PreparationIn.task_type` 只有 `"suggest"`。
    - 结果：这两条 workflow 现在只能在 Dify 手动搭建/评估；后端调用会 `ai_workflow_unavailable`。契约已按 docs/03 设计，接入时需补代码与 Pydantic 模型。
 
-2. **文档与后端 Schema 的 3 处冲突：已按 docs/03 §10.2 在 P1-6 改代码（未提交）**
+2. **文档与后端 Schema 的 3 处冲突：已按 docs/03 §10.2 在 P1-6/P1-6b2 改代码（未提交）**
    - 用户 2026-10-23 裁决“文档优先”；P1-6 已把 `backend/app/schemas/ai.py` 对齐 `docs/03 §10.2`：
      - `SuggestionOut.suggestion_type` 枚举增加 `"none"`；`none` = 信息不足/不建议改，仍返回结构化条目。
-     - `AuditViolation` 增加可选 `value`（若提供须非空，max 200），只记录触发违规的片段。
-     - `SuggestionQuestion.rationale` 改为可选（若提供须非空，max 1000）。
-   - 本资产包（contracts/prompts/specs/eval/README）已同步；**不再以“后端没有 none/value、rationale 必填”的旧代码假设编写**。
-   - 当前工作树代码对可选 `rationale`/`value` 还加了 `min_length=1`（空串非法）；本包已按实际代码写成“可选，但若提供须非空”。若只想要 max、不限制空串，需要改代码并同步资产。
+     - `AuditViolation` 增加可选 `value`（最长 200），只记录触发违规的片段。
+     - `SuggestionQuestion.rationale` 改为可选（最长 1000）。
+   - P1-6b2 补充：`AuditViolation.value` 与 `SuggestionQuestion.rationale` 用 `field_validator(mode="before")` 把 `""` 归一化为 `None`（未提供）；`None` 保持；超长（>200 / >1000）仍拒绝。因此 Dify 返回空串**不会**导致整次 `ai_schema_error`。
+   - 本资产包（contracts/prompts/specs/eval/README）已同步：`value` / `rationale` 为可选；若提供，语义上应为非空片段/文本（提示词仍要求不要返回空串）；后端容错见上。
+   - 本包不再以“后端没有 none/value、rationale 必填”或“空串非法”的旧假设编写；JSON Schema 中保留的 `minLength: 1` 只约束“有值时”的 Dify 输出，不代表后端会因空串报错。
    - 当前代码 `SuggestionOut.suggestion_type` 为必填（无默认 `rewrite`）；契约 `required` 已包含它，提示词也要求显式输出。
-   - 仍以 Pydantic 模型为最终 Schema 防线：Dify 输出多字段/少必填/类型错误仍 `ai_schema_error`，不因字段放松而放宽严格性。
+   - 仍以 Pydantic 模型为最终 Schema 防线：Dify 输出多字段/少必填/类型错误/超长仍 `ai_schema_error`，不因字段放松而放宽严格性。
 
 3. **`evidence_ids` 不能放 requirement ID**
    - `docs/03 §5.4` 示例写 `evidence_ids: ["itm_12", "req_03"]`；但后端 `_guard` 只把 `items` 建索引，`req_03` 不在其中，会被 `ai_fact_violation` 阻断。
@@ -445,3 +447,4 @@ infra/dify/
 | --- | --- |
 | 2026-10-23 | 初版资产包：4 份 contract（suggest/fact_audit 扩充到 v2，jd/resume 新建）、4 份 prompt、4 份 spec、4 份 eval；README 记录发布/评估/DSL 回填/smoke 与对齐风险。未调用真实 Dify，未回填 DSL，未 commit。 |
 | 2026-10-23 | 校正：suggest/fact_audit 契约升 v3，按 docs/03 §10.2 与 P1-6 后端 Schema 对齐（suggestion_type=none、question rationale 可选且非空、audit value 可选且非空）；prompts/specs/eval/README 同步；新增 suggest none 正例与 audit value 正例，修正 fact_audit 原“value 非法”反例；全部 JSON 与合法样例已校验。 |
+| 2026-10-23 | P1-6b2 同步：后端把 `AuditViolation.value` / `SuggestionQuestion.rationale` 的空串归一化为未提供（`None`），不再“空串非法”。资产统一改为“可选；若提供语义上应非空（提示词仍要求不要返回空串）；后端容错空串；超长仍拒绝”；README/contracts/prompts/specs/eval 同步，fact_audit 新增 `value=""` 归一化正例（4 正/6 反），JSON Schema 的 `minLength` 保留并注明仅约束有值时的 Dify 输出。 |

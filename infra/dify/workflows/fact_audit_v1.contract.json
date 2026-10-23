@@ -85,7 +85,8 @@
       }
     },
     "notes": [
-      "AuditViolation 的 value 为可选字段（docs §8.7/§10.2 示例），只记录触发违规的片段（如 \"40%\"、\"2023-01\"），若提供须非空且最长 200 字符；缺省或为 null 均合法。",
+      "AuditViolation 的 value 为可选字段（docs §8.7/§10.2 示例），只记录触发违规的片段（如 \"40%\"、\"2023-01\"）；若提供，语义上应为非空片段（提示词仍要求不要返回空串），最长 200 字符；缺省、null 或空串均合法（空串由后端归一化为 None）。",
+      "后端容错：Dify 返回 value=\"\" 时，Schema 的 field_validator(mode=\"before\") 会归一化为 None（未提供），不会整次 ai_schema_error；json_schema 中的 minLength=1 仅约束有值时的 Dify 输出，超长（>200）仍拒绝。",
       "value 不得放整段原文、候选全文或联系方式；message 仍必须说明违规原因，不能只给 value。",
       "status=passed 时 violations 必须为空数组；否则后端直接抛 ai_schema_error。",
       "不得输出 rewritten_text、after_text、suggestion 等改写内容；审计员不产出内容。",
@@ -130,7 +131,7 @@
     },
     {
       "id": "INV-08",
-      "statement": "violations[].value 可选；若提供须非空且只记录触发违规的片段（≤200 字符），不得放整段原文、候选全文或联系方式；message 仍必须说明违规原因。",
+      "statement": "violations[].value 可选；若提供，语义上应为非空片段且只记录触发违规的片段（≤200 字符），不得放整段原文、候选全文或联系方式；Dify 返回空串时后端归一化为未提供（None），不视为 Schema 错误；超长（>200）仍拒绝；message 仍必须说明违规原因。",
       "enforced_by": "prompt + Schema + 人工"
     }
   ],
@@ -154,7 +155,7 @@
     },
     {
       "code": "ai_schema_error",
-      "stage": "输出不符合 AuditOutput（含未知字段、passed 带 violations、缺必填）",
+      "stage": "输出不符合 AuditOutput（含未知字段、passed 带 violations、缺必填、超长）；value 为空串不算错误（归一化为 None）",
       "behavior": "整个 AI 运行 failed；fail-closed。"
     },
     {
@@ -205,7 +206,7 @@
     },
     {
       "contract_version": "3",
-      "note": "按 docs/03 §10.2 与 P1-6 后端 Schema 对齐：violations 增加可选 value（若提供须非空，最长 200，只记录违规片段），不再禁止 value；严格结构、passed/blocked 不变量不变。"
+      "note": "按 docs/03 §10.2 与 P1-6 后端 Schema 对齐：violations 增加可选 value（最长 200，只记录违规片段），不再禁止 value。P1-6b2 补充：空串由 field_validator(mode=\"before\") 归一化为 None（未提供），提示词仍要求不要返回空串，超长（>200）仍拒绝；严格结构、passed/blocked 不变量不变。"
     }
   ]
 }

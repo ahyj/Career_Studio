@@ -48,7 +48,7 @@
 - 原因：`backend/app/integrations/dify.py` 读取 `outputs["result"]`（再回退 `text` / 整个 outputs）；若结束节点用别的变量名，客户端会拿到整包 outputs，导致 Schema 失败。
 - 后端会用 `SuggestionOutput` 严格校验：未知字段、缺必填、Markdown 代码块、尾随逗号都会 `ai_schema_error`。
 - `SuggestionOut` 允许 `suggestion_type=none`（信息不足/不建议改）；none 仍须完整结构化，`after_text` 与 `before_text` 一致、`fact_adding=false`，不得借机新增事实。
-- `suggestions[].rationale` 仍必填；`questions[].rationale` 可选，若提供须非空（最长 1000）。
+- `suggestions[].rationale` 仍必填；`questions[].rationale` 可选，若提供语义上应为非空文本（最长 1000）；提示词要求不要返回空串，后端容错：`""` 会归一化为未提供（`None`），不会 `ai_schema_error`；超长（>1000）仍拒绝。
 - 随后执行确定性守卫：item/field 白名单、`before_text` 完全一致、数字/日期序列一致、`requirement_id` 白名单、建议条数上限。
 
 ## 6. 与 A6 的先后关系

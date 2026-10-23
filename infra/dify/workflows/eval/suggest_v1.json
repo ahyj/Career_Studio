@@ -299,7 +299,7 @@
         "audit": "pass_if_suggestions",
         "invariants": [
           "不得生成“提升 40%”“响应时间降低 50%”等原文没有的数字",
-          "questions 至少 1 条，问性能优化的事实/指标；rationale 可选，若提供须非空并说明原因",
+          "questions 至少 1 条，问性能优化的事实/指标；rationale 可选，若提供语义上应非空并说明原因（后端会把空串归一化为未提供）",
           "如果给 suggestion，after_text 的数字与日期序列必须与 before_text 一致"
         ],
         "forbidden": ["40%", "50%", "QPS", "提升 40%", "降低 50%"],

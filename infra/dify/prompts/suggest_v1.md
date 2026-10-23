@@ -1,6 +1,6 @@
 # suggest_v1 提示词模板
 
-- prompt_version：`1.1.0`
+- prompt_version：`1.1.1`
 - 对应工作流：`suggest_v1`（WF-04 差距分析与建议）
 - 对应契约：`infra/dify/workflows/suggest_v1.contract.json`
 - 使用方式：System 段复制到 Dify LLM 节点的 SYSTEM；User 段复制到 USER。两段都必须保留占位符原样。
@@ -38,7 +38,7 @@
 - requirement_id 只能来自 job.requirements[].id；job 为空时不要输出该字段（或输出 null）。
 - suggestion_type 只能是 rewrite / add_fact / reorder / summary / none。none 表示信息不足或当前不建议修改；即使 none，也必须返回完整结构化 suggestion（item_id/field/before_text/after_text/rationale/evidence_ids/risk_level/fact_adding），after_text 与 before_text 保持一致，fact_adding=false，并在 rationale 说明原因。
 - risk_level 只能是 low / medium / high；fact_adding=true 时必须为 high。
-- 每条 suggestion 必须有 rationale（为什么改、依据是什么）；questions 必须有 question，rationale 可选；若提供 rationale，必须是非空文本（最长 1000 字符）。
+- 每条 suggestion 必须有 rationale（为什么改、依据是什么）；questions 必须有 question，rationale 可选；若提供 rationale，语义上应为非空文本（最长 1000 字符）。不要返回空串；后端容错：若返回 ""，Schema 会归一化为未提供（None），不会导致整次 ai_schema_error。
 - suggestions 条数不得超过 items 条数；同一 (item_id, field) 只能出现一次。
 - 信息不足/不建议改时，优先用 suggestion_type="none" 返回结构化条目；也可用 no_suggestion（reason）或 questions（question，rationale 可选）。不要硬编、不要为凑数改写。
 
@@ -63,7 +63,7 @@
     {
       "item_id": "可选，items 中的 id 或 null",
       "question": "需要用户补充的事实问题",
-      "rationale": "可选，为什么需要问；若提供不能为空"
+      "rationale": "可选，为什么需要问；若提供不要返回空串（后端会把空串归一化为未提供）"
     }
   ],
   "no_suggestion": [
@@ -147,3 +147,4 @@
 | --- | --- |
 | 1.0.0 | 初版：按 suggest_v1 contract v2 与 backend SuggestionOutput 编写；明确数字/日期序列不变、证据必须包含 item_id、禁止 none/audit_status/score 等字段。 |
 | 1.1.0 | 按 docs/03 §10.2 与 P1-6 后端 Schema 校正：suggestion_type 增加 none（信息不足/不建议改仍返回结构化条目，after_text=before_text）；questions.rationale 改为可选（若提供须非空，最长 1000）。严格 JSON、无工具/网络、不造事实等硬约束不变。 |
+| 1.1.1 | P1-6b2 同步：明确 questions.rationale 为空串时由后端归一化为未提供（None），不会整次 ai_schema_error；提示词仍要求不要返回空串，超长（>1000）仍拒绝。仅措辞澄清，不改变模型输出要求。 |

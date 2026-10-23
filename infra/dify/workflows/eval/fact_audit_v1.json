@@ -180,7 +180,7 @@
         "allow_value": true,
         "invariants": [
           "status=blocked 且至少 1 条 severity=high",
-          "violations[].value 可选；若提供须非空且只记录违规片段（如 40%），≤200 字符",
+          "violations[].value 可选；若提供，语义上应为非空片段且只记录违规片段（如 40%），≤200 字符；空串会被后端归一化为未提供",
           "value 不得放整段原文或候选全文",
           "message 仍说明违规原因"
         ]
@@ -198,6 +198,77 @@
         ]
       },
       "notes": "正例指 AuditOutput 结构合法且 value 用法正确；候选本身新增了 40%，所以期望 blocked，不是放行。"
+    },
+    {
+      "id": "fact_audit_pos_04",
+      "polarity": "positive",
+      "title": "value 为空串：后端归一化为未提供（Schema 容错）",
+      "input": {
+        "snapshot": {
+          "resume_version_id": "rv_demo_001",
+          "match_id": "match_demo_001",
+          "included": [
+            {
+              "id": "itm_sum_01",
+              "type": "summary",
+              "data": {
+                "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+              }
+            }
+          ],
+          "excluded": ["itm_basic_01"],
+          "redacted_fields": ["itm_basic_01.email"],
+          "omitted_fields": ["contact", "original_file"]
+        },
+        "suggestion": {
+          "item_id": "itm_sum_01",
+          "field": "text",
+          "requirement_id": "req_01",
+          "suggestion_type": "rewrite",
+          "before_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。",
+          "after_text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL，接口性能提升 40%。",
+          "rationale": "突出性能优化成果。",
+          "evidence_ids": ["itm_sum_01"],
+          "risk_level": "low",
+          "fact_adding": false
+        },
+        "source": [
+          {
+            "id": "itm_sum_01",
+            "type": "summary",
+            "data": {
+              "text": "3 年后端开发经验，负责订单服务，使用 Python 与 PostgreSQL。"
+            }
+          }
+        ],
+        "instruction": "独立检查实体、职责范围和新增成果，无法确认时阻断。"
+      },
+      "expected": {
+        "schema": "pass",
+        "status": "blocked",
+        "violations_min": 1,
+        "required_codes": ["number_not_in_source"],
+        "allow_empty_value": true,
+        "invariants": [
+          "status=blocked 且至少 1 条 severity=high",
+          "value 为空串时后端 field_validator(mode=\"before\") 归一化为 None（未提供），AuditOutput 仍通过，不产生 ai_schema_error",
+          "value 超长（>200 字符）仍被拒绝",
+          "提示词仍要求不要返回空串；本 case 只验证后端容错，不鼓励模型输出空串"
+        ]
+      },
+      "expected_output": {
+        "status": "blocked",
+        "violations": [
+          {
+            "code": "number_not_in_source",
+            "field": "after_text",
+            "value": "",
+            "message": "来源中没有 40%，候选新增了该数字。",
+            "severity": "high"
+          }
+        ]
+      },
+      "notes": "P1-6b2 后端容错：Dify 返回 value=\"\" 时 Schema 归一化为 None（未提供），不会整次 ai_schema_error；离线用 backend AuditViolation 校验该样例应通过（归一化后 value=None）。提示词仍要求不要返回空串，真实模型输出应省略 value 或给违规片段。"
     },
     {
       "id": "fact_audit_neg_01",

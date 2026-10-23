@@ -49,7 +49,7 @@
 - `DifyClient` 读取 `outputs["result"]`，再交给 `AuditOutput` 严格校验。
 - 后端硬性规则：
   - `status=passed` 且 `violations` 非空 → `ai_schema_error`（整个运行失败）；
-  - `violations[].value` 可选，若提供须非空且只记录违规片段（≤200 字符）；出现 `quote` 等未知字段仍 `ai_schema_error`；
+  - `violations[].value` 可选，若提供语义上应为非空片段且只记录违规片段（≤200 字符）；提示词要求不要返回空串，后端容错：`""` 会归一化为未提供（`None`），不会 `ai_schema_error`；超长（>200）仍拒绝；出现 `quote` 等未知字段仍 `ai_schema_error`；
   - `status=blocked` → 该建议 `audit_status=blocked`，不可应用。
 
 ## 6. 与 suggest_v1 的先后关系
@@ -94,7 +94,7 @@ suggest_v1
 - [ ] 开始节点 4 个变量名与契约一致。
 - [ ] 结束节点输出变量名为 `result`。
 - [ ] `passed` 时 `violations` 必为空；`blocked` 至少一条 high。
-- [ ] `violations[].value` 只放违规片段（若提供须非空，≤200 字符），未放整段原文/联系方式。
+- [ ] `violations[].value` 只放违规片段（若提供，语义上应非空，≤200 字符），未放整段原文/联系方式；空串由后端归一化为未提供，超长仍拒绝。
 - [ ] 评估集全部 case 通过（2+ 正例、2+ 反例）。
 - [ ] 导出 DSL 回填 `infra/dify/workflows/fact_audit_v1.dsl.yml`，更新契约 `dsl.status`。
 - [ ] 本地 `.env` 填 `DIFY_AUDIT_*`（密钥不发聊天），重启后端/Worker。
