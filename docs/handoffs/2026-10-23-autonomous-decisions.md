@@ -24,6 +24,8 @@
 | D-15 | 代码与文档分开提交，文档标注提交哈希 | 避免并行任务混提交 | `ab10bfb` 代码 + 文档 v0.3 同步 | 否 |
 | D-16 | PDF 浏览器使用系统 Edge 回退，不强制下载 Playwright Chromium | Chromium 下载在受限网络下停滞；Edge 同为 Chromium 内核且已安装 | 渲染器按 bundled chromium → msedge → chrome 顺序启动；spike 1 页中文 PDF 通过；dev-log 记录 | 是（若你要求必须内置 Chromium，需换网络重试下载） |
 | D-17 | 「预览=PDF」采用“临时渲染 PDF、不落 documents”的实现 | docs/04 Step 5 门禁要求预览=PDF；docs/02 §11.2 只规定预览不写 documents | 预览与正式 PDF 共用模板/投影/渲染器；预览不产生历史记录；在 dev-log/docs/08 记录与 §11.2 的取舍 | 是（若你希望保留 HTML iframe 预览，可再改） |
+| D-18 | 用户暂离期间按垂直切片推进 Step 5–7，不等 Step 4 门禁关闭 | 用户授权自主推进；真实 Dify 是外部阻塞，Step 4 无法在本机闭环 | Step 5/6/7 均标“部分达成/达成主链路”，缺口保留在 docs/08；Step 4 仍标“未达成” | 是（回来后可决定是否要求先关 Step 4） |
+| D-19 | PDF 浏览器用例仅在 Windows 本机运行，Linux CI 整模块 skip | CI 无 Edge/Chrome，下载 Playwright Chromium 在受限网络不可用 | CI 仍跑其余 131+ 后端测试与前端检查；PDF 质量靠本机回归 | 是（若要求 CI 覆盖 PDF，需要允许下载浏览器或换 Linux 字体/浏览器方案） |
 
 ## 暂停条件（仅这些情况停下等用户）
 
