@@ -7,17 +7,19 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.core.config import settings
-from app.models import AIRun, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion
+from app.models import AIRun, Application, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
 from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
+from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 from app.services.documents import create_document, get_document, list_published_templates
+from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
 from app.services.render import render_preview
 router=APIRouter(); owner=settings.owner_id
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
@@ -387,3 +389,41 @@ def preview_pdf(vid: str, template_version_id: str | None = None, session: Sessi
         media_type="application/pdf",
         headers={"Content-Disposition": "inline; filename=\"preview.pdf\"", "X-Page-Count": str(pages)},
     )
+
+# ===== Step 6 投递 =====
+
+@router.post("/applications", response_model=ApplicationOut)
+def create_application_route(payload: ApplicationCreateIn, session: Session = Depends(db)):
+    """创建投递：固定引用岗位/简历版本与可选 PDF；初始状态为待投递。"""
+    try:
+        application = create_application(
+            session,
+            owner,
+            payload.job_version_id,
+            payload.resume_version_id,
+            payload.document_id,
+            payload.channel,
+            payload.notes,
+            payload.applied_at,
+        )
+    except ValueError as exc: err(str(exc))
+    return serialize_application(application)
+
+@router.get("/applications", response_model=list[ApplicationOut])
+def list_applications_route(session: Session = Depends(db)):
+    """按创建时间倒序列出投递记录（含事件历史）。"""
+    return [serialize_application(application) for application in list_applications(session, owner)]
+
+@router.get("/applications/{aid}", response_model=ApplicationOut)
+def read_application(aid: str, session: Session = Depends(db)):
+    application = get_application(session, owner, aid)
+    if not application: err("application_not_found", 404)
+    return serialize_application(application)
+
+@router.post("/applications/{aid}/status", response_model=ApplicationOut)
+def update_application_status(aid: str, payload: ApplicationStatusIn, session: Session = Depends(db)):
+    """状态机：正向可跳级、不可回退；拒绝/主动终止可从任意未终结状态进入；事件只追加。"""
+    try:
+        application = update_status(session, owner, aid, payload.status, payload.note)
+    except ValueError as exc: err(str(exc))
+    return serialize_application(application)

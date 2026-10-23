@@ -187,3 +187,11 @@
 - 冒烟证据：临时库 + 临时存储 + 后端 8000 + Vite 5173，Chromium（Chrome 通道）打开 `/documents`：2 个模板、1 个确认版本、预览 1 页；点击“生成 PDF”→Worker 渲染→历史“已生成 1 页”；PDF 中文正常（张明/示例科技/技能标签），无 JS/网络错误（仅 favicon 404）。
 - 决策：iframe 直接指向同源预览 API，不用 blob URL——blob iframe 在部分 Chromium/headless 环境中会空白；PDF 交给浏览器内置阅读器。
 - 遗留：无组件单测（Step 7 e2e 补）；系统 Edge headless 下 PDF 阅读器空白（Chrome/正常浏览器正常，需在目标浏览器复验）；`options` 未生效；历史只显示模板 ID 前缀；>2 页提示未做。
+
+## Step 6：投递记录与状态历史（2026-10-23）
+
+- 状态：完成并提交；backend `pytest` **134 passed**（applications 新增 5）；frontend `tsc`/`vitest`（8）/`build` 全 0；Chrome 手动冒烟通过。
+- 做了什么：迁移 0008 新建 `applications`/`application_events`；模型；服务校验“岗位版本已确认、简历版本已确认、PDF ready 且属于同一简历版本”，状态机正向可跳级、不可回退、拒绝/主动终止可从任意未终结状态进入，事件只追加；API `POST/GET /applications`、`GET /applications/{id}`、`POST /applications/{id}/status`；前端 `/applications` 投递台（状态流水线计数、新建投递、状态更新、历史时间线、五态、响应式）。
+- 决策：`job_version` 必须 confirmed（投递固定引用已审核 JD）；PDF 可选，缺省显示“待补材料”；状态用英文码 + 中文标签；看板以“状态 chip 过滤 + 列表”代替拖拽看板，避免 MVP 引入拖拽依赖。
+- 验证：134 passed；迁移 0008 随 conftest 全量升级通过；临时库 + 临时存储 + 后端 8000 + Vite 5173 冒烟：2 条投递、9 个状态 chip、历史展开正常、无 JS 错误（仅 favicon 404）。
+- 遗留：无自动化 E2E（Step 7 补）；无备注/渠道编辑、详情抽屉、拖拽看板；PDF 关联需先有 ready 文档；统计/导出按 V1.5。

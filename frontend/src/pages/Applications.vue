@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+
+/** 投递台：把“岗位版本 + 确认简历 + PDF”固化成投递记录，状态只追加历史。 */
+type JobVersion = { id: string; number: number; status: string; title: string }
+type Job = { id: string; title: string; versions: JobVersion[] }
+type ResumeVersion = { id: string; number: number; status: string; title: string }
+type Resume = { id: string; title: string; versions: ResumeVersion[] }
+type DocumentRow = { id: string; resume_version_id: string; status: string; page_count: number | null }
+type Event = { id: string; from_status: string | null; to_status: string; note: string | null; created_at: string }
+type Application = {
+  id: string
+  job_id: string
+  job_version_id: string
+  resume_version_id: string
+  document_id: string | null
+  status: string
+  applied_at: string | null
+  channel: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string
+  events: Event[]
+}
+
+const STATUSES = [
+  { value: 'pending', label: '待投递', type: 'info' },
+  { value: 'applied', label: '已投递', type: 'primary' },
+  { value: 'screening', label: '筛选中', type: 'warning' },
+  { value: 'assessment', label: '笔试/测评', type: 'warning' },
+  { value: 'interview', label: '面试', type: 'success' },
+  { value: 'offer', label: 'Offer', type: 'success' },
+  { value: 'rejected', label: '拒绝', type: 'danger' },
+  { value: 'withdrawn', label: '主动终止', type: 'info' },
+] as const
+const FORWARD = ['pending', 'applied', 'screening', 'assessment', 'interview', 'offer']
+const TERMINAL = ['rejected', 'withdrawn']
+
+const state = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
+const error = ref('')
+const notice = ref('')
+const applications = ref<Application[]>([])
+const jobs = ref<Job[]>([])
+const resumes = ref<Resume[]>([])
+const documents = ref<DocumentRow[]>([])
+const jobVersionId = ref('')
+const resumeVersionId = ref('')
+const documentId = ref('')
+const channel = ref('')
+const notes = ref('')
+const creating = ref(false)
+const filter = ref('')
+const expandedId = ref('')
+const statusEdits = ref<Record<string, { status: string; note: string }>>({})
+
+const jobVersions = computed(() =>
+  jobs.value.flatMap((job) => job.versions.filter((version) => version.status === 'confirmed').map((version) => ({ ...version, jobTitle: job.title }))),
+)
+const confirmedResumes = computed(() =>
+  resumes.value.flatMap((resume) => resume.versions.filter((version) => version.status === 'confirmed').map((version) => ({ ...version, resumeTitle: resume.title }))),
+)
+const readyDocuments = computed(() => documents.value.filter((document) => document.status === 'ready' && (!resumeVersionId.value || document.resume_version_id === resumeVersionId.value)))
+const filtered = computed(() => (filter.value ? applications.value.filter((application) => application.status === filter.value) : applications.value))
+const counts = computed(() => Object.fromEntries(STATUSES.map((status) => [status.value, applications.value.filter((application) => application.status === status.value).length])))
+
+function statusMeta(value: string) {
+  return STATUSES.find((status) => status.value === value) || { value, label: value, type: 'info' as const }
+}
+function jobTitle(application: Application) {
+  const version = jobVersions.value.find((item) => item.id === application.job_version_id)
+  return version ? `${version.jobTitle} · 版本 ${version.number}` : '岗位版本已不可用'
+}
+function resumeTitle(application: Application) {
+  const version = confirmedResumes.value.find((item) => item.id === application.resume_version_id)
+  return version ? `${version.resumeTitle} · 版本 ${version.number}` : '简历版本'
+}
+function formatDate(value: string | null) {
+  if (!value) return '—'
+  return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+function allowedTargets(current: string) {
+  if (TERMINAL.includes(current)) return []
+  const index = FORWARD.indexOf(current)
+  const forward = FORWARD.slice(index + 1).map((value) => ({ value, label: statusMeta(value).label }))
+  const terminal = TERMINAL.map((value) => ({ value, label: statusMeta(value).label }))
+  return [...forward, ...terminal]
+}
+function editFor(application: Application) {
+  if (!statusEdits.value[application.id]) statusEdits.value[application.id] = { status: allowedTargets(application.status)[0]?.value || '', note: '' }
+  return statusEdits.value[application.id]
+}
+async function message(response: Response, fallback: string) {
+  try {
+    const body = await response.json()
+    return typeof body?.detail?.message === 'string' ? body.detail.message : fallback
+  } catch {
+    return fallback
+  }
+}
+
+async function load() {
+  state.value = 'loading'
+  error.value = ''
+  try {
+    const [applicationResponse, jobResponse, resumeResponse, documentResponse] = await Promise.all([
+      fetch('/api/applications'),
+      fetch('/api/jobs'),
+      fetch('/api/resumes'),
+      fetch('/api/documents'),
+    ])
+    if (!applicationResponse.ok || !jobResponse.ok || !resumeResponse.ok || !documentResponse.ok) throw new Error('投递台加载失败，请检查网络后重试')
+    applications.value = await applicationResponse.json()
+    jobs.value = await jobResponse.json()
+    resumes.value = await resumeResponse.json()
+    documents.value = await documentResponse.json()
+    state.value = applications.value.length ? 'success' : 'empty'
+  } catch (cause) {
+    state.value = 'error'
+    error.value = cause instanceof Error ? cause.message : '投递台加载失败'
+  }
+}
+
+async function create() {
+  if (!jobVersionId.value || !resumeVersionId.value || creating.value) return
+  creating.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const response = await fetch('/api/applications', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        job_version_id: jobVersionId.value,
+        resume_version_id: resumeVersionId.value,
+        document_id: documentId.value || null,
+        channel: channel.value || null,
+        notes: notes.value || null,
+      }),
+    })
+    if (!response.ok) throw new Error(await message(response, '创建投递失败'))
+    notice.value = '已创建投递，状态为待投递'
+    documentId.value = ''
+    channel.value = ''
+    notes.value = ''
+    await load()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '创建投递失败'
+  } finally {
+    creating.value = false
+  }
+}
+
+async function changeStatus(application: Application) {
+  const edit = editFor(application)
+  if (!edit.status) return
+  try {
+    const response = await fetch(`/api/applications/${application.id}/status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: edit.status, note: edit.note || null }),
+    })
+    if (!response.ok) throw new Error(await message(response, '状态更新失败'))
+    notice.value = `已更新为「${statusMeta(edit.status).label}」`
+    statusEdits.value[application.id] = { status: '', note: '' }
+    await load()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '状态更新失败'
+  }
+}
+
+function resetResumeFilter() {
+  documentId.value = ''
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="applications">
+    <header class="page-head">
+      <div>
+        <p class="kicker">投递台</p>
+        <h1>把定制版本和 PDF，落成一条可回看的投递记录</h1>
+        <p class="lede">创建时固定引用岗位版本、确认简历与 PDF；之后主简历怎么改，都不影响这条记录。</p>
+      </div>
+      <el-tag v-if="applications.length" effect="plain" round>{{ applications.length }} 条投递</el-tag>
+    </header>
+
+    <el-skeleton v-if="state === 'loading'" :rows="6" animated />
+    <el-alert v-else-if="state === 'error'" type="error" :closable="false" show-icon :title="error">
+      <el-button text type="primary" @click="load">重新加载</el-button>
+    </el-alert>
+
+    <template v-else>
+      <div class="pipeline" role="group" aria-label="投递状态筛选">
+        <button type="button" class="pipe-chip" :class="{ active: !filter }" @click="filter = ''">
+          <span>全部</span><strong>{{ applications.length }}</strong>
+        </button>
+        <button
+          v-for="status in STATUSES"
+          :key="status.value"
+          type="button"
+          class="pipe-chip"
+          :class="{ active: filter === status.value }"
+          @click="filter = status.value"
+        >
+          <span>{{ status.label }}</span><strong>{{ counts[status.value] || 0 }}</strong>
+        </button>
+      </div>
+
+      <div class="layout">
+        <aside class="create-panel">
+          <h2>新建投递</h2>
+          <label class="field">岗位版本<el-select v-model="jobVersionId" placeholder="选择已确认岗位"><el-option v-for="version in jobVersions" :key="version.id" :label="`${version.jobTitle} · 版本 ${version.number}`" :value="version.id" /></el-select></label>
+          <label class="field">简历版本<el-select v-model="resumeVersionId" placeholder="选择已确认简历" @change="resetResumeFilter"><el-option v-for="version in confirmedResumes" :key="version.id" :label="`${version.resumeTitle} · 版本 ${version.number}`" :value="version.id" /></el-select></label>
+          <label class="field">PDF（可选）<el-select v-model="documentId" placeholder="不选则标记待补材料"><el-option v-for="document in readyDocuments" :key="document.id" :label="`${document.page_count ?? '?'} 页 · ${document.id.slice(0, 8)}`" :value="document.id" /></el-select></label>
+          <label class="field">渠道<el-input v-model="channel" maxlength="120" placeholder="内推 / 官网 / 招聘平台" /></label>
+          <label class="field">备注<el-input v-model="notes" type="textarea" :rows="2" maxlength="2000" placeholder="可选" /></label>
+          <el-button type="primary" :loading="creating" :disabled="!jobVersionId || !resumeVersionId" @click="create">创建投递</el-button>
+          <p class="hint">没有 PDF 也能创建，会显示“待补材料”；补 PDF 后重新生成再关联。</p>
+        </aside>
+
+        <section class="list-panel">
+          <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+          <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
+          <el-empty v-if="!filtered.length" description="还没有投递记录；先从左侧创建一条。" />
+
+          <ul v-else class="app-list">
+            <li v-for="application in filtered" :key="application.id" class="app-card">
+              <div class="app-head">
+                <div>
+                  <strong>{{ jobTitle(application) }}</strong>
+                  <small>{{ resumeTitle(application) }}</small>
+                </div>
+                <el-tag :type="statusMeta(application.status).type" effect="light">{{ statusMeta(application.status).label }}</el-tag>
+              </div>
+              <div class="app-meta">
+                <span>投递：{{ formatDate(application.applied_at) }}</span>
+                <span v-if="application.channel">渠道：{{ application.channel }}</span>
+                <a v-if="application.document_id" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF</a>
+                <span v-else class="missing">待补材料</span>
+                <button type="button" class="link" @click="expandedId = expandedId === application.id ? '' : application.id">
+                  {{ expandedId === application.id ? '收起历史' : `历史 ${application.events.length}` }}
+                </button>
+              </div>
+              <p v-if="application.notes" class="app-notes">{{ application.notes }}</p>
+
+              <div v-if="allowedTargets(application.status).length" class="status-edit">
+                <el-select v-model="editFor(application).status" size="small" placeholder="下一状态">
+                  <el-option v-for="target in allowedTargets(application.status)" :key="target.value" :label="target.label" :value="target.value" />
+                </el-select>
+                <el-input v-model="editFor(application).note" size="small" maxlength="1000" placeholder="备注（可选）" />
+                <el-button size="small" :disabled="!editFor(application).status" @click="changeStatus(application)">更新状态</el-button>
+              </div>
+              <p v-else class="terminal-note">该投递已进入终态，不再接受状态变更。</p>
+
+              <ol v-if="expandedId === application.id" class="timeline">
+                <li v-for="event in application.events" :key="event.id">
+                  <span class="dot" aria-hidden="true" />
+                  <div>
+                    <strong>{{ event.from_status ? `${statusMeta(event.from_status).label} → ` : '' }}{{ statusMeta(event.to_status).label }}</strong>
+                    <small>{{ formatDate(event.created_at) }}{{ event.note ? ` · ${event.note}` : '' }}</small>
+                  </div>
+                </li>
+              </ol>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.applications { max-width: 1180px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
+h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; max-width: 20em; }
+.lede { margin: 10px 0 0; color: #5d6d63; max-width: 48em; line-height: 1.6; }
+.pipeline { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 18px; }
+.pipe-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #dbe3dc; border-radius: 999px; background: #fff; color: #52645a; cursor: pointer; white-space: nowrap; }
+.pipe-chip strong { color: #28664f; }
+.pipe-chip.active { border-color: #28664f; background: #eef6f1; color: #1f5a42; }
+.pipe-chip:focus-visible { outline: 3px solid #9fbfae; outline-offset: 2px; }
+.layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 24px; align-items: start; }
+.create-panel { display: grid; gap: 14px; padding: 20px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fbfdfb; }
+.create-panel h2 { margin: 0; font-size: 17px; color: #22302a; }
+.field { display: grid; gap: 6px; font-size: 13px; color: #3f5147; font-weight: 600; }
+.hint { margin: -4px 0 0; color: #7a8a80; font-size: 12px; line-height: 1.5; }
+.list-panel { display: grid; gap: 12px; }
+.notice { margin: 0; padding: 8px 10px; border-radius: 6px; background: #eaf5ee; color: #1f5a42; font-size: 13px; }
+.app-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.app-card { padding: 16px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fff; }
+.app-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.app-head strong { display: block; color: #22302a; }
+.app-head small { display: block; margin-top: 2px; color: #6a7a70; font-size: 12px; }
+.app-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 10px; color: #52645a; font-size: 12.5px; }
+.app-meta a { color: #28664f; }
+.missing { color: #b4552d; }
+.link { border: 0; padding: 0; background: none; color: #28664f; cursor: pointer; font-size: 12.5px; }
+.link:focus-visible { outline: 2px solid #9fbfae; outline-offset: 2px; }
+.app-notes { margin: 10px 0 0; color: #52645a; font-size: 13px; line-height: 1.5; }
+.status-edit { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; margin-top: 12px; }
+.terminal-note { margin: 12px 0 0; color: #7a8a80; font-size: 12.5px; }
+.timeline { list-style: none; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px dashed #dbe3dc; display: grid; gap: 8px; }
+.timeline li { display: flex; gap: 10px; align-items: flex-start; }
+.dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: #9fbfae; flex: 0 0 auto; }
+.timeline strong { display: block; font-size: 13px; color: #2d3e34; }
+.timeline small { color: #7a8a80; font-size: 12px; }
+@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 620px) { .page-head { flex-direction: column; } .status-edit { grid-template-columns: 1fr; } }
+</style>

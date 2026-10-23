@@ -102,3 +102,16 @@ class Document(Base):
     """一次 PDF 生成记录：只引用 confirmed 版本/模板版本/文件，不复制简历正文。"""
     __tablename__ = "documents"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True); resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id"), index=True); template_version_id: Mapped[str] = mapped_column(ForeignKey("template_versions.id")); file_id: Mapped[str|None] = mapped_column(ForeignKey("files.id"), nullable=True); status: Mapped[str] = mapped_column(String(20), default="queued"); page_count: Mapped[int|None] = mapped_column(Integer, nullable=True); options: Mapped[dict] = mapped_column(JSON, default=dict); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); ready_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Application(Base):
+    """投递记录：固定引用岗位版本/简历版本/PDF；状态变化只追加事件。"""
+    __tablename__ = "applications"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True); job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True); job_version_id: Mapped[str] = mapped_column(ForeignKey("job_versions.id")); resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id")); document_id: Mapped[str|None] = mapped_column(ForeignKey("documents.id"), nullable=True); status: Mapped[str] = mapped_column(String(20), default="pending"); applied_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); channel: Mapped[str|None] = mapped_column(String(120), nullable=True); notes: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    events: Mapped[list["ApplicationEvent"]] = relationship(cascade="all, delete-orphan", order_by="ApplicationEvent.created_at")
+
+
+class ApplicationEvent(Base):
+    """投递状态事件；追加式，不更新/删除历史。"""
+    __tablename__ = "application_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); from_status: Mapped[str|None] = mapped_column(String(20), nullable=True); to_status: Mapped[str] = mapped_column(String(20)); note: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
