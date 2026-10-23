@@ -27,5 +27,10 @@ class Settings:
     dify_audit_version = os.getenv("DIFY_AUDIT_VERSION", "")
     dify_audit_published = os.getenv("DIFY_AUDIT_PUBLISHED", "false").lower() == "true"
     dify_audit_evaluated = os.getenv("DIFY_AUDIT_EVALUATED", "false").lower() == "true"
+    # WF-02 尚未接入后端；先保留配置，接入时复用同一套 DifyClient 逻辑。
+    dify_jd_extract_api_key = os.getenv("DIFY_JD_EXTRACT_API_KEY", "")
+    dify_jd_extract_version = os.getenv("DIFY_JD_EXTRACT_VERSION", "")
+    dify_jd_extract_published = os.getenv("DIFY_JD_EXTRACT_PUBLISHED", "false").lower() == "true"
+    dify_jd_extract_evaluated = os.getenv("DIFY_JD_EXTRACT_EVALUATED", "false").lower() == "true"
 
 settings = Settings()

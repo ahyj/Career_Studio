@@ -26,6 +26,8 @@ class DifyClient:
         workflow_config = {
             "suggest_v1": (settings.dify_suggest_api_key, settings.dify_suggest_version, settings.dify_suggest_published, settings.dify_suggest_evaluated),
             "fact_audit_v1": (settings.dify_audit_api_key, settings.dify_audit_version, settings.dify_audit_published, settings.dify_audit_evaluated),
+            # WF-02 目前没有调用方；先登记映射，接入 JD 提取时直接可用。
+            "jd_extract_v1": (settings.dify_jd_extract_api_key, settings.dify_jd_extract_version, settings.dify_jd_extract_published, settings.dify_jd_extract_evaluated),
         }
         configured = workflow_config.get(workflow)
         if configured is None:
