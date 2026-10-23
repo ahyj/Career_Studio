@@ -22,6 +22,28 @@ class DifyClient:
         self.base_url = (base_url or settings.dify_base_url).rstrip("/")
         self.timeout = timeout or settings.dify_timeout_seconds
 
+    @staticmethod
+    def _adapt_inputs(workflow: str, inputs: dict) -> dict:
+        """把后端内部结构适配为 Dify Start 节点的 json_object 约束。
+
+        为什么需要这一层：Dify 0.7 的 Start 变量没有数组类型，`items`/`source`
+        只能声明为 json_object；后端内部仍用数组（与契约/评测一致），到 HTTP
+        边界再包成 `{"items": [...]}`。A6 的 `instruction` 同理包成 `{"text": ...}`。
+        这些包装只影响发给模型的 JSON 结构，不影响落库/契约；已在 real smoke 验证
+        WF-04 与 A6 都能按包装后的输入正常产出。
+        """
+        data = dict(inputs)
+        if workflow == "suggest_v1":
+            if isinstance(data.get("items"), list):
+                data["items"] = {"items": data["items"]}
+        elif workflow == "fact_audit_v1":
+            if isinstance(data.get("source"), list):
+                data["source"] = {"items": data["source"]}
+            if isinstance(data.get("instruction"), str):
+                data["instruction"] = {"text": data["instruction"]}
+        # json_object 可选字段传 null 会被 Dify 参数校验拒绝；None 直接省略。
+        return {key: value for key, value in data.items() if value is not None}
+
     def run(self, workflow, inputs):
         workflow_config = {
             "suggest_v1": (settings.dify_suggest_api_key, settings.dify_suggest_version, settings.dify_suggest_published, settings.dify_suggest_evaluated),
@@ -35,7 +57,7 @@ class DifyClient:
         api_key, version, published, evaluated = configured
         if not self.base_url or not api_key or not version or not published or not evaluated:
             raise DifyError("ai_disabled")
-        payload = json.dumps({"inputs": inputs, "response_mode": "blocking", "user": "career-studio"}).encode()
+        payload = json.dumps({"inputs": self._adapt_inputs(workflow, inputs), "response_mode": "blocking", "user": "career-studio"}).encode()
         request = Request(f"{self.base_url}/workflows/run", data=payload, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}, method="POST")
         for attempt in range(2):
             try:

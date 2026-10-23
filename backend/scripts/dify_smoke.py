@@ -99,7 +99,7 @@ def main() -> int:
     db = SessionLocal()
     try:
         version, job_version, match = seed(db, settings.owner_id)
-        item_ids = [item.id for item in version.items if item.visible][:2]
+        item_ids = [item.id for item in version.items if item.visible]
         preparation = prepare(db, settings.owner_id, version.id, item_ids, True, match.id, False)
         run = queue_run(db, settings.owner_id, preparation.id)
         print(f"run queued: {run.id} ({len(item_ids)} items, workflow={run.workflow_version})")
@@ -126,13 +126,20 @@ def main() -> int:
             "steps": [{"step": step.step, "status": step.status, "error_code": step.error_code, "duration_ms": step.duration_ms} for step in steps],
         }
 
-        usable = [item for item in suggestions if item.audit_status == "passed" and not item.decision]
+        # 优先接受“可改写且非新增事实”的建议；none 只能拒绝，不能应用。
+        usable = [item for item in suggestions if item.audit_status == "passed" and not item.decision and item.suggestion_type != "none" and not item.fact_adding]
+        rejectable = [item for item in suggestions if not item.decision and item.suggestion_type == "none"]
         if usable:
             target = usable[0]
             decide(db, settings.owner_id, target.id, "accepted")
             applied = apply_suggestions(db, settings.owner_id, version.id, [target.id])
             summary["decided"] = {"suggestion_id": target.id, "decision": "accepted"}
             summary["applied_draft_version_id"] = getattr(applied, "id", None)
+        elif rejectable:
+            target = rejectable[0]
+            decide(db, settings.owner_id, target.id, "rejected")
+            summary["decided"] = {"suggestion_id": target.id, "decision": "rejected"}
+            summary["note"] = "本次只有 none 建议，已按规则拒绝，不生成 draft"
         else:
             summary["decided"] = None
             summary["note"] = "没有可接受建议；只记录 suggest/A6 结果"

@@ -249,3 +249,13 @@
 - 2026-10-23 补充：用户提供 WF-02 Key 并创建根 `.env`，已写入 `DIFY_JD_EXTRACT_*`（版本占位 `jd_extract_v1@2026-10-23`、published/evaluated=false）；`DifyClient` 先登记 `jd_extract_v1` 映射，但无调用方。`DIFY_BASE_URL`、WF-04 Key、A6 Key 仍为空，尚未 smoke。
 - 2026-10-23 补充：用户导出 A6 `career-studio-fact-audit-v1.yml`，本地解析通过（Start `snapshot/suggestion/source/instruction`，End `result`），已提交；但 `.env` 中 `DIFY_BASE_URL`、`DIFY_SUGGEST_API_KEY`、`DIFY_AUDIT_API_KEY` 仍为空，真实 smoke 仍无法开始。
 - 2026-10-23 补充：新增 `backend/scripts/dify_smoke.py`（临时库、真实 Dify、suggest→A6→decide→apply，失败码清晰）；dry-run 确认当前缺少 9 项配置，未执行真实调用。
+
+## Step 4 真实 Dify smoke（本地，2026-10-23）
+
+- 环境：本地 Dify `http://localhost/v1`；WF-04 `suggest_v1@2026-10-23`、A6 `audit_v1@2026-10-23`；Key 只在本地 `.env`，未入库/未打印。
+- 关键适配：Dify 0.7 的 Start 变量没有数组类型，`items`/`source` 只能声明为 json_object；`DifyClient._adapt_inputs` 在 HTTP 边界把数组包成 `{"items":[...]}`、把 A6 的 instruction 包成 `{"text":...}`，并省略 None 可选字段；后端内部/Mock/契约仍用数组。新增 3 个传输层测试。
+- 真实结果（`uv run python scripts/dify_smoke.py`，临时库，两次）：
+  - run `3ed40f12...`：`succeeded`，suggestions=1（none）、A6 passed，按规则拒绝 none，不生成 draft；suggest 4267ms、audit 1189ms。
+  - run `93a40c48...`：`succeeded`，suggestions=2（none+rewrite）、A6 passed 1/blocked 1；接受 rewrite，apply 生成新 draft `7f5cd425...`；suggest 5716ms、audit 1697ms。
+- 验证：`pytest` 144 passed；两次 smoke run/step 均 succeeded；输出无 Key/正文；临时库自动清理。
+- 遗留：WF-02 尚未接后端；账本字段（AI03）仍缺；云端 Dify 未复验；模型可能全部返回 none（链路通过 ≠ 建议质量）。
