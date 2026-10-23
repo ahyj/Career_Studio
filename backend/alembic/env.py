@@ -1,3 +1,11 @@
+"""Alembic 环境入口：建表只走迁移脚本，不参与应用启动。
+
+为什么 ini 必须保持 ASCII：
+- Alembic 用系统 locale 读取 alembic.ini（中文 Windows 是 cp936），
+  非 ASCII 注释会抛 UnicodeDecodeError，连 `alembic current` 都会失败；
+  因此中文说明统一放在本文件与 README，ini 只保留 ASCII 配置。
+- script_location/prepend_sys_path 使用 %(here)s，避免依赖执行目录。
+"""
 from logging.config import fileConfig
 from alembic import context
 from app.db.session import Base

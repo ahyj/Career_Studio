@@ -44,3 +44,22 @@
 - 验证结果：隔离 SQLite `pytest -q backend/tests/test_api.py` 为 `10 passed`；前端 `tsc --noEmit` 通过；Vite production build 通过；Python `compileall` 通过；`git diff --check` 通过；空 SQLite 执行 `upgrade head → downgrade 0005 → upgrade head` 成功。
 - 迁移说明：`0006_ai_contract` 为 SQLite batch 兼容，新增任务关联字段未建立数据库外键，应用层继续执行归属和引用校验。
 - 遗留：真实 Dify smoke 需补充已发布且已评估的本地 Dify 配置；不进入 Step 5。
+
+## Phase 0：Step 1–4 基线与仓库治理（2026-10-23）
+
+- 状态：完成（本地 develop，未 push）。
+- 做了什么：把工作树中 Step 2–4 的改动拆成 4 个功能提交（Step 2 简历页、Step 3 岗位/匹配、Step 4 后端、Step 4 前端+Dify 资产），另加 1 个仓库治理提交（docs 入库、忽略 `*.db-wal/*.db-shm` 与 `frontend/.vite`、移除已跟踪 WAL、注释语言要求）。
+- 决策：按用户要求不改写历史；Step 0–2 主体已在早期提交 `acc4187`；共享文件（routes/entities/tests/main.ts）按 Step 拆中间态，最终 HEAD 与拆分前一致（备份 zip + sha256 校验）。
+- 未验证：未 push；真实 Dify 未接入。
+
+## P1-1：可复现迁移基线与测试库隔离（2026-10-23）
+
+- 状态：代码完成，Lead 验证通过；待独立 verifier/reviewer 复核后提交。
+- 做了什么：0001 重写为显式 7 表基线（不含 0002–0006 新增表/列）；新增 `backend/tests/conftest.py` 使用会话级临时 SQLite 并执行 `alembic upgrade head`；`main.py` 移除 `create_all`，Alembic 成为唯一建表路径；`alembic.ini` 增加 `prepend_sys_path = .`；README 写明先迁移再启动。
+- 决策：预发布期迁移基线重写（用户批准）；开发库不删除、不 downgrade，验证只用临时库；测试库会话级隔离。
+- 验证：`pytest` 10 passed ×2；临时空库 `upgrade head → downgrade base → upgrade head` 成功、`current=0006`；0001 单点 schema 为 7 张业务表且无后续列，唯一约束 `storage_key`、`(resume_id, number)`；开发库与 `step4_test*.db` SHA256 未变；`compileall` 通过；补 `prepend_sys_path` 后 `uv run alembic current` 可运行。
+- 发现/遗留：alembic 以系统 locale 读取 ini，非 ASCII 注释会导致解析失败，`alembic.ini` 保持 ASCII（中文说明移到 `alembic/env.py`，并加 `path_separator`/`%(here)s` 消除 cwd 依赖）；`entities.py` 中 `tasks.retry_of_id`、`ai_runs.task_id`、`ai_runs.retry_of_id` 定义为外键，但 0006 只加普通列，且开发库缺 `ai_runs.duration_ms`，记录为待修（不修改已应用 0006）；首次 `uv run` 自动同步 `.venv` 28 个包，未新增依赖、`uv.lock` 未变。
+- 待加固（reviewer P2，记录不扩范围）：测试仍是会话级共享库、无逐测试清理；`/ready` 未检查数据库/迁移状态；缺专用迁移测试（`test_migrations.py`）；`conftest` 清理已加 atexit 兜底。
+- 环境修复（Lead）：执行 `uv sync --extra test` 后，`uv run pytest` 使用锁定环境 pytest 9.1.1 / alembic 1.20.1（此前回退到系统 pytest 8.3.4，属可复现门禁隐患）；联网下载 pytest/httpx 等 9 个包，`uv.lock` 未变。锁定环境复跑 10 passed ×2，迁移循环仍为 0006。
+- 独立验证（verifier）：6/7 PASS；唯一 FAIL 是 `docs/dev-log.md` 不在原 5 文件清单（本记录随 P1-1 一并提交）。P3（失败会话遗留临时目录）已修：conftest 把 `upgrade` 移入 `try`，升级失败也会清理；已清掉 15 个历史残留目录。
+- 未验证：真实 Dify smoke（用户批准延期）。
