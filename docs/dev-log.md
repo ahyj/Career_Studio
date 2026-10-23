@@ -240,3 +240,9 @@
 - 做了什么：简历页在 confirmed 版本上调用 `preview.pdf` 读取 `X-Page-Count`，显示“约 N 页”；草稿显示“确认后可查看页数”；HTML 预览保持不变，不写 documents。
 - 决策：页数来自真实 PDF 渲染，不做前端估算；确认前不渲染 PDF，避免把草稿当正式输出。
 - 遗留：脏检查/离开提示、编辑器拖拽排序仍未做（Step 2 质量项，不阻塞主门禁）。
+
+## Dify 配置加载与 DSL 回填（2026-10-23）
+
+- 收到用户导出的 `career-studio-suggest-v1.yml`（WF-04）与 `career-studio-jd-extract-v1.yml`（WF-02），已提交 `8c6a6e1`；本地 YAML 解析通过，Start 输入与 End `result` 后端契约一致。
+- 后端 `Settings` 现在会读取 `backend/.env` / 仓库根 `.env`（`override=False`，不覆盖 shell/测试变量）；显式加入 `python-dotenv` 依赖；`.env.example` 补齐 DIFY_BASE_URL/SUGGEST_*/AUDIT_* 占位。
+- 仍未执行真实 smoke：缺 A6 `fact_audit_v1` DSL/API Key；WF-04 一次运行会调用 A6，缺配置会 fail-closed。WF-02 后端尚未接入，不需要 key 也能跑主流程。

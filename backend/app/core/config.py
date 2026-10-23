@@ -1,5 +1,16 @@
 import os
 from pathlib import Path
+
+from dotenv import load_dotenv
+
+# 优先读取 backend/.env 与仓库根 .env，且不覆盖已在 shell 中设置的变量：
+# 测试/CI 会在导入 app 前显式设置 DATABASE_URL 等，load_dotenv 不能把它们改回去。
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+_REPO_ROOT = _BACKEND_DIR.parent
+for _candidate in (_BACKEND_DIR / ".env", _REPO_ROOT / ".env"):
+    if _candidate.is_file():
+        load_dotenv(_candidate, override=False)
+
 class Settings:
     database_url = os.getenv("DATABASE_URL", "sqlite:///./career_studio.db")
     storage_dir = Path(os.getenv("STORAGE_DIR", "./storage"))
