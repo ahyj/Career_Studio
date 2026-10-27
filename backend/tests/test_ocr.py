@@ -1,5 +1,4 @@
-"""V1.1 OCR：图片上传入队、OCR 服务 warnings、文件类型校验。"""
-from pathlib import Path
+"""V1.1 OCR：仅 PDF 入队、OCR 服务 warnings、校正保存。"""
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -8,11 +7,12 @@ from app.main import app
 from app.services import ocr as ocr_service
 
 client = TestClient(app)
+PDF = b"%PDF-1.4\n% minimal test pdf\n"
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 
 
-def test_image_upload_creates_ocr_task_and_ocr_endpoint():
-    uploaded = client.post("/api/files", content=PNG, headers={"x-filename": "scan.png"})
+def test_pdf_upload_creates_ocr_task_and_ocr_endpoint():
+    uploaded = client.post("/api/files", content=PDF, headers={"x-filename": "scan.pdf"})
     assert uploaded.status_code == 200, uploaded.text
     fid = uploaded.json()["id"]
     started = client.post(f"/api/files/{fid}/ocr")
@@ -20,6 +20,11 @@ def test_image_upload_creates_ocr_task_and_ocr_endpoint():
     assert started.json()["kind"] == "ocr"
     tasks = client.get("/api/tasks?limit=20").json()
     assert any(task["kind"] == "ocr" and task["status"] == "queued" for task in tasks)
+
+
+def test_image_upload_is_rejected_pdf_only():
+    uploaded = client.post("/api/files", content=PNG, headers={"x-filename": "scan.png"})
+    assert uploaded.status_code == 400
 
 
 def test_ocr_service_collects_low_confidence(monkeypatch, tmp_path):
@@ -53,7 +58,7 @@ def test_ocr_rejects_unsupported_type():
 
 
 def test_corrected_ocr_text_is_persisted_as_new_row():
-    uploaded = client.post("/api/files", content=PNG, headers={"x-filename": "correct.png"})
+    uploaded = client.post("/api/files", content=PDF, headers={"x-filename": "correct.pdf"})
     fid = uploaded.json()["id"]
     saved = client.put(f"/api/files/{fid}/text", json={"text": "张三\nPython"})
     assert saved.status_code == 200, saved.text

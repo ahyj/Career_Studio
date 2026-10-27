@@ -97,7 +97,7 @@ def auth_change_password(payload: ChangePasswordIn, response: Response, user: Us
 
 
 # 上传白名单与上限集中定义：扩展名决定 MIME 与后续魔数校验分支，避免三处各写一份。
-ALLOWED_UPLOADS={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg"}
+ALLOWED_UPLOADS={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown"}
 MAX_UPLOAD_BYTES=10*1024*1024
 MAX_FILENAME_LENGTH=120
 
@@ -126,8 +126,6 @@ def validate_upload(suffix: str, data: bytes) -> None:
     """
     if suffix==".pdf": ok=data.startswith(b"%PDF-")
     elif suffix==".docx": ok=data.startswith(b"PK\x03\x04")
-    elif suffix==".png": ok=data.startswith(b"\x89PNG\r\n\x1a\n")
-    elif suffix in {".jpg",".jpeg"}: ok=data.startswith(b"\xff\xd8\xff")
     else:
         try:
             data.decode("utf-8")
@@ -153,20 +151,18 @@ def upload(request: Request, data: bytes = Body(...), session: Session=Depends(d
     settings.storage_dir.mkdir(parents=True, exist_ok=True); target.write_bytes(data)
     # mime_type 以扩展名白名单为准，不信任客户端 content-type，避免落库 text/html 等错配值。
     row=File(owner_id=owner,storage_key=key,filename=filename,mime_type=ALLOWED_UPLOADS[suffix],size=len(data),sha256=digest); session.add(row); session.flush()
-    # 图片没有原生文本，直接入 OCR 队列；PDF/DOCX/MD 先走原生文本提取（扫描 PDF 可再手动 OCR）。
-    is_image = suffix in {".png", ".jpg", ".jpeg"}
-    task=Task(owner_id=owner,kind="ocr" if is_image else "extract_file",payload={"file_id":row.id}); session.add(task); session.commit(); session.refresh(row)
-    if not is_image:
-        extract_file(session, row, task)
+    # 用户已确认 OCR 仅支持 PDF；上传仍先做原生提取，扫描版 PDF 再手动提交 OCR。
+    task=Task(owner_id=owner,kind="extract_file",payload={"file_id":row.id}); session.add(task); session.commit(); session.refresh(row)
+    extract_file(session, row, task)
     return row
 
 @router.post("/files/{fid}/ocr")
 def start_ocr(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
-    """为图片或扫描 PDF 创建 OCR 任务；Worker 完成后写 kind=ocr 的 file_texts。"""
+    """为 PDF 创建 OCR 任务；仅支持 PDF，图片上传已按用户决定关闭。"""
     row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
     if row is None:
         err("file_not_found", 404)
-    if Path(row.filename).suffix.lower() not in {".png", ".jpg", ".jpeg", ".pdf"}:
+    if Path(row.filename).suffix.lower() != ".pdf":
         err("ocr_unsupported_type")
     task = Task(owner_id=owner, kind="ocr", payload={"file_id": row.id})
     session.add(task)

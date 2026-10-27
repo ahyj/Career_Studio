@@ -216,7 +216,7 @@ onMounted(() => {
       <div>
         <p class="kicker">资料库</p>
         <h1>把原始材料放进来，提取成可引用的事实</h1>
-        <p class="lede">支持 Markdown / DOCX / PDF / PNG / JPG；上传后本地提取文本，图片/扫描 PDF 可走 OCR，原文件保存在本机存储，不发送给 AI。</p>
+        <p class="lede">支持 Markdown / DOCX / PDF；上传后本地提取文本，扫描 PDF 可走 OCR，原文件保存在本机存储，不发送给 AI。</p>
       </div>
       <el-tag v-if="files.length" effect="plain" round>{{ files.length }} 个文件</el-tag>
     </header>
@@ -226,7 +226,7 @@ onMounted(() => {
         <strong>上传材料</strong>
         <p>单个文件 ≤ 10 MB；扩展名、MIME 与文件结构都会校验。</p>
       </div>
-      <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf,.png,.jpg,.jpeg" @change="onPick" />
+      <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf" @change="onPick" />
       <div class="upload-actions">
         <el-button :disabled="!tasks.length" @click="taskDrawer = true">任务记录</el-button>
         <el-button type="primary" :loading="uploading" @click="input?.click()">选择文件</el-button>
@@ -250,8 +250,8 @@ onMounted(() => {
         </div>
         <el-tag :type="textType(row.text_status)" effect="plain" size="small">{{ textLabel(row.text_status) }}</el-tag>
         <div class="file-actions">
-          <el-button size="small" type="primary" plain @click="startOcr(row)">OCR 识别</el-button>
-          <el-button size="small" @click="viewText(row, 'ocr')">OCR 文本</el-button>
+          <el-button v-if="row.filename.toLowerCase().endsWith('.pdf')" size="small" type="primary" plain @click="startOcr(row)">OCR 识别</el-button>
+          <el-button v-if="row.filename.toLowerCase().endsWith('.pdf')" size="small" @click="viewText(row, 'ocr')">OCR 文本</el-button>
           <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
           <el-button size="small" type="danger" plain @click="removeFile(row)">删除</el-button>
         </div>
