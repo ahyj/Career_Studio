@@ -11,6 +11,38 @@ jobs:
       # PDF 浏览器用例需要系统 Edge/Chrome；Linux CI 无浏览器时这些用例会 skip，
       # 其余后端测试照常执行（AI 全部走 Mock，不访问真实 Dify）。
       - run: python -m pytest backend/tests -q
+      # 迁移链必须能从空库升到 head、回退到基线、再升回 head；使用临时 SQLite，不碰仓库数据。
+      - name: alembic roundtrip
+        working-directory: backend
+        env: {DATABASE_URL: 'sqlite:///./ci-migrations.db'}
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade 0001
+          python -m alembic upgrade head
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: career_studio
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/career_studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -e './backend[test]'
+      - run: python -m alembic upgrade head
+        working-directory: backend
   frontend:
     runs-on: ubuntu-latest
     steps:

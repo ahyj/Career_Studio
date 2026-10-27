@@ -220,7 +220,7 @@ def main() -> int:
             page.wait_for_timeout(600)
             assert "AI 配置只读" in page.locator(".page-head h1").inner_text()
             assert "数据边界" in page.locator(".panel").first.inner_text() + page.content()
-            assert page.locator(".channels article").count() == 2
+            assert page.locator(".channels article").count() == 3
 
         for name, fn in (("工作台", workspace), ("资料库上传与提取", library), ("文档生成与下载", documents), ("投递状态与历史", applications), ("设置/关于", settings)):
             check(name, fn)
