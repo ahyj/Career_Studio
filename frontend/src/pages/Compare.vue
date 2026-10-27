@@ -17,7 +17,7 @@ import { alignMatchItems, summarizeData, summarizeDiffSide } from './compare'
 
 /**
  * 对比页（V1.1 · FUT-04）：只读地把 2–3 份匹配报告放在一起看，
- * 并顺带提供简历版本条目 diff 与匹配报告 Markdown 导出。
+ * 并顺带提供简历版本条目 diff 与匹配报告 Markdown/PDF 导出。
  * 不重算分数、不写回任何报告；所有数字直接来自后端历史报告。
  */
 type MatchItem = {
@@ -370,7 +370,11 @@ onMounted(load)
                   </span>
                 </span>
               </el-checkbox>
-              <a class="export-link" :href="`/api/matches/${report.id}/export.md`">导出 Markdown</a>
+              <div class="export-links">
+                <a class="export-link" :href="`/api/matches/${report.id}/export.md`">导出 Markdown</a>
+                <!-- 服务端生成 PDF，不使用 window.print；后端未就绪时由接口返回错误，前端不重复兜底。 -->
+                <a class="export-link" :href="`/api/matches/${report.id}/export.pdf`" download="match-report.pdf">导出匹配 PDF</a>
+              </div>
             </div>
           </el-checkbox-group>
 
@@ -542,6 +546,7 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .report-main small { color: #6a7a70; font-size: 12px; }
 .report-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #52645a; font-size: 12px; }
 .report-metrics b { color: #28664f; font-size: 15px; font-variant-numeric: tabular-nums; }
+.export-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; }
 .export-link { color: #28664f; font-size: 12.5px; white-space: nowrap; }
 .export-link:focus-visible { outline: 3px solid #9fbfae; outline-offset: 2px; }
 .compare-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
@@ -566,6 +571,8 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 }
 @media (max-width: 620px) {
   .page-head { flex-direction: column; }
+  .report-card { grid-template-columns: 1fr; }
+  .export-links { justify-content: flex-start; }
   .compare-actions { flex-direction: column; align-items: stretch; }
   .diff-picker label { min-width: 0; width: 100%; }
 }

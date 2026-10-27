@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElInput, ElMessage, ElMessageBox, ElSkeleton, ElTag } from 'element-plus'
+import { canGenerateResumeDraft } from './libraryDraft'
 
 /** 资料库：上传 md/docx/pdf，查看提取状态与文本；正文不直接进列表响应。 */
 type FileRow = {
@@ -28,6 +30,9 @@ const dialogWarnings = ref<Array<{ text?: string; page?: number; score?: number;
 const dialogKind = ref('')
 const dialogSaving = ref(false)
 const dialogFileId = ref('')
+const draftLoading = ref(false)
+const draftError = ref('')
+const router = useRouter()
 const tasks = ref<TaskRow[]>([])
 const taskDrawer = ref(false)
 
@@ -97,6 +102,9 @@ async function viewText(row: FileRow, kind: string = '') {
   dialogFileId.value = row.id
   dialogText.value = ''
   dialogWarnings.value = []
+  draftError.value = ''
+  // 先清掉上一次的类型，避免本次读取失败时沿用旧 kind 误显示 OCR 操作。
+  dialogKind.value = ''
   dialogVisible.value = true
   dialogLoading.value = true
   try {
@@ -131,6 +139,43 @@ async function saveOcrText() {
     error.value = cause instanceof Error ? cause.message : '校正文本保存失败'
   } finally {
     dialogSaving.value = false
+  }
+}
+
+/**
+ * 从当前 OCR 文本生成简历草稿：后端只读 OCR 文本并新建 draft，不改原文件。
+ * 成功后直接打开简历页对应版本，用户仍需自行核对事实再确认。
+ */
+async function generateDraft() {
+  if (draftLoading.value) return
+  draftLoading.value = true
+  draftError.value = ''
+  try {
+    const response = await fetch(`/api/files/${dialogFileId.value}/resume-draft`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    if (!response.ok) throw new Error(await message(response, '生成简历草稿失败'))
+    const body = await response.json()
+    const resumeId = typeof body?.resume_id === 'string' ? body.resume_id : ''
+    if (!resumeId) throw new Error('生成简历草稿失败：响应缺少简历 id')
+    const itemCount = Number(body?.item_count ?? 0)
+    const warnings = Array.isArray(body?.warnings) ? body.warnings.length : 0
+    ElMessage.success(warnings ? `草稿已生成，共 ${itemCount} 条；有 ${warnings} 处需核对` : `草稿已生成，共 ${itemCount} 条`)
+    dialogVisible.value = false
+    // 简历页已支持 resume_id/version_id 查询参数；带上版本直接打开新草稿，省去用户再选版本。
+    await router.push({
+      path: '/resumes',
+      query: {
+        resume_id: resumeId,
+        ...(typeof body?.version_id === 'string' ? { version_id: body.version_id } : {}),
+      },
+    })
+  } catch (cause) {
+    draftError.value = cause instanceof Error ? cause.message : '生成简历草稿失败'
+  } finally {
+    draftLoading.value = false
   }
 }
 
@@ -265,10 +310,20 @@ onMounted(() => {
         <el-alert v-if="dialogWarnings.length" type="warning" :closable="false" show-icon :title="`有 ${dialogWarnings.length} 行需要重点校对`" class="ocr-warning" />
         <el-input v-if="dialogKind === 'ocr'" v-model="dialogText" type="textarea" :rows="18" class="ocr-textarea" />
         <pre v-else class="text-body">{{ dialogText }}</pre>
+        <p v-if="draftError" class="draft-error" role="alert">{{ draftError }}</p>
       </template>
       <template #footer>
         <el-button @click="dialogVisible = false">关闭</el-button>
         <el-button v-if="dialogKind === 'ocr' && !dialogLoading" type="primary" :loading="dialogSaving" @click="saveOcrText">保存校正</el-button>
+        <el-button
+          v-if="!dialogLoading && canGenerateResumeDraft(dialogTitle, dialogKind)"
+          type="primary"
+          plain
+          :loading="draftLoading"
+          @click="generateDraft"
+        >
+          生成简历草稿
+        </el-button>
       </template>
     </el-dialog>
 
@@ -316,6 +371,7 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .file-main small { color: #7a8a80; font-size: 12px; }
 .text-body { margin: 0; max-height: 60vh; overflow: auto; padding: 14px; border-radius: 6px; background: #f6f8f6; color: #2d3e34; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
 .ocr-warning { margin-bottom: 10px; }
+.draft-error { margin: 10px 0 0; color: #8e302d; font-size: 12.5px; line-height: 1.5; }
 .ocr-textarea :deep(.el-textarea__inner) { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
 @media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } .file-actions { grid-column: 2 / -1; justify-self: end; } }
 </style>

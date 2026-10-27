@@ -34,6 +34,8 @@ from app.services.documents import create_document, get_document, list_published
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
 from app.services.render import render_preview
+from app.services.resume_extract import create_resume_draft_from_text
+from app.services.match_pdf import render_match_pdf
 from app.services.overview import meta as app_meta, overview as app_overview
 router=APIRouter()
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
@@ -232,6 +234,33 @@ def update_file_text(fid: str, payload: TextUpdateIn, session: Session = Depends
     row = FileText(file_id=fid, owner_id=owner, text=payload.text, status="succeeded", kind="ocr", warnings=[])
     session.add(row); session.commit(); session.refresh(row)
     return row
+
+@router.post("/files/{fid}/resume-draft")
+def resume_draft(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """OCR 校正文本 → 结构化简历草稿：只新建 draft，不自动确认、不改已有简历。
+
+    优先读最新 kind=ocr 的文本（校正后的结果），没有 OCR 记录时退回最新文本；
+    文本为空或解析不出任何条目都返回 400，且不创建半成品简历。
+    """
+    file_row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if file_row is None: err("file_not_found", 404)
+    row = (session.query(FileText).filter_by(file_id=fid, owner_id=owner, kind="ocr")
+           .order_by(FileText.created_at.desc()).first())
+    if row is None:
+        row = (session.query(FileText).filter_by(file_id=fid, owner_id=owner)
+               .order_by(FileText.created_at.desc()).first())
+    if row is None or not (row.text or "").strip(): err("resume_text_empty")
+    try:
+        resume, version, warnings = create_resume_draft_from_text(
+            session, owner, row.text, Path(file_row.filename).stem
+        )
+    except ValueError as exc: err(str(exc))
+    return {
+        "resume_id": resume.id,
+        "version_id": version.id,
+        "item_count": len(version.items),
+        "warnings": warnings,
+    }
 
 @router.delete("/files/{fid}")
 def delete_file(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -500,6 +529,26 @@ def export_match_markdown(mid: str, session: Session = Depends(db), owner: str =
     except ValueError as exc:
         err(str(exc), 404)
     return Response(content=content, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="match-report.md"'})
+
+@router.get("/matches/{mid}/export.pdf")
+def export_match_pdf(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-04：把已有匹配报告导出为只读 PDF；不重算分数、不落库。
+
+    不存在/越权统一 404 match_not_found；渲染失败（浏览器不可用等）返回
+    500 match_pdf_failed，避免把内部异常堆栈暴露给前端。
+    """
+    try:
+        data, pages = render_match_pdf(session, owner, mid)
+    except ValueError as exc:
+        if str(exc) == "match_not_found": err("match_not_found", 404)
+        err("match_pdf_failed", 500)
+    except Exception:
+        err("match_pdf_failed", 500)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="match-report.pdf"', "X-Page-Count": str(pages)},
+    )
 
 @router.get("/matches/{mid}")
 def match_report(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
