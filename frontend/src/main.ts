@@ -11,6 +11,7 @@ const routes = [
   { path: '/', component: () => import('./pages/Workspace.vue') },
   { path: '/resumes', component: () => import('./pages/Resumes.vue') },
   { path: '/jobs', component: () => import('./pages/Jobs.vue') },
+  { path: '/compare', component: () => import('./pages/Compare.vue') },
   { path: '/suggestions', component: () => import('./pages/Suggestions.vue') },
   { path: '/documents', component: () => import('./pages/Documents.vue') },
   { path: '/applications', component: () => import('./pages/Applications.vue') },

@@ -287,3 +287,11 @@
 - 初始 admin 由 `scripts/init_admin.py` 从根 `.env` `INITIAL_ADMIN_PASSWORD` 创建，不打印密码；登录后改密即可。
 - 验证：pytest **152 passed**；vitest **11 passed**；tsc/build 通过；Edge 实测未登录跳登录、admin 登录/退出、旧 73 简历可见。
 - 未提交：本批次改动待与 docs 一并提交。
+
+## V1.1 批次 B：岗位版本历史 + 多岗位对比（2026-10-27）
+
+- FUT-03：`job_versions` 服务 + `GET/POST /api/jobs/{id}/versions`、`GET /api/job-versions/{vid}/diff/{other}`；显式新建 draft（同 job 仅一个 draft），复制 JD/要求；Jobs 页版本历史/新建/上一版 diff。
+- FUT-04：`GET /api/matches/compare`（2–3 只读）、`GET /api/resume-versions/{vid}/diff/{other}`、`GET /api/matches/{mid}/export.md`；新增 `/compare` 页面（指标表、逐条状态对齐、Markdown 导出、简历 diff），导航“岗位对比”。
+- 无新表/迁移；所有新路由带会话 owner；旧匹配/投递引用不漂移。
+- 验证：pytest **163 passed**；前端 tsc/vitest（21）/build 通过；PG 登录后版本/对比/导出 API 200；Edge 对比 2 份报告指标表 7 行。
+- 限制：AI 对比摘要未接新 workflow；报告导出仅 Markdown；岗位 diff 以 category+text 为键，简历 diff 对跨版本 id 做 item_type+position 配对。

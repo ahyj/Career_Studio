@@ -17,7 +17,10 @@ from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate,
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
+from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
+from app.services.compare import compare_matches, diff_resume_versions, render_match_markdown
+from app.services.job_versions import create_version as create_job_version, diff_versions, list_versions
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
@@ -260,6 +263,14 @@ def preview(vid:str, session:Session=Depends(db), owner: str = Depends(current_o
     # data 是 JSON dict，先用 str() 变成可读文本再转义；可见条目过滤行为保持不变。
     items="".join(f"<section><h3>{escape(i.item_type,quote=True)}</h3><pre>{escape(str(i.data),quote=True)}</pre></section>" for i in v.items if i.visible)
     return f"<!doctype html><html><body><main><h1>{escape(v.title,quote=True)}</h1>{items}</main></body></html>"
+@router.get("/resume-versions/{vid}/diff/{other_id}")
+def resume_version_diff(vid: str, other_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-04：两个简历版本的条目级 diff（只读）。"""
+    try:
+        return diff_resume_versions(session, owner, vid, other_id)
+    except ValueError as exc:
+        err(str(exc), 404)
+
 @router.put("/resume-versions/{vid}/items", response_model=VersionOut)
 def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db), owner: str = Depends(current_owner)):
     """保存草稿条目：revision 不匹配返回 409，confirmed 版本保持 400 不可变。"""
@@ -313,6 +324,22 @@ def read_jobs(session: Session = Depends(db), owner: str = Depends(current_owner
         } for version in job.versions],
     } for job in list_jobs(session, owner)]
 
+@router.get("/jobs/{job_id}/versions")
+def job_versions(job_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-03：岗位版本历史（只读，按版本号升序）。"""
+    try:
+        return list_versions(session, owner, job_id)
+    except ValueError as exc:
+        err(str(exc), 404)
+
+@router.post("/jobs/{job_id}/versions")
+def create_job_version_route(job_id: str, payload: VersionCreateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-03：从旧版显式新建一个 draft；同一 job 同时只允许一个 draft。"""
+    try:
+        return create_job_version(session, owner, job_id, payload.from_version_id)
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) in {"job_not_found", "job_version_not_found"} else 400)
+
 @router.put("/job-versions/{vid}")
 def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """更新草稿岗位的标题和原始 JD，确认版本拒绝修改。"""
@@ -330,6 +357,9 @@ def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = De
     if version.status == "confirmed": err("confirmed_job_immutable")
     if any(r.weight < 1 or not r.text.strip() for r in payload.requirements): err("invalid_requirement")
     version.requirements.clear()
+    # 先 flush 删除旧行：job_requirements 有 (job_version_id, position) 唯一约束，
+    # 同一事务里先插新行会与尚未删除的旧行撞唯一键（SQLite/PostgreSQL 都一样）。
+    session.flush()
     for item in payload.requirements:
         version.requirements.append(JobRequirement(owner_id=owner, **item.model_dump()))
     session.commit()
@@ -360,6 +390,14 @@ def extract_requirements_route(vid: str, session: Session = Depends(db), owner: 
         "workflow_version": workflow_version,
     }
 
+@router.get("/job-versions/{vid}/diff/{other_id}")
+def job_version_diff(vid: str, other_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-03：两个岗位版本的 JD/要求差异；两侧都必须属于当前 owner。"""
+    try:
+        return diff_versions(session, owner, vid, other_id)
+    except ValueError as exc:
+        err(str(exc), 404)
+
 @router.post("/matches")
 def match(payload: MatchCreate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建新报告；相同输入的历史报告保持不变。"""
@@ -373,6 +411,23 @@ def match(payload: MatchCreate, session: Session = Depends(db), owner: str = Dep
 def match_history(job_version_id: str | None = None, resume_version_id: str | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """返回当前所有者的追加式匹配历史，可按岗位或简历版本筛选。"""
     return list_matches(session, owner, job_version_id, resume_version_id)
+
+@router.get("/matches/compare")
+def compare_match_reports(ids: str = "", session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-04：2–3 个匹配报告的只读对比。"""
+    try:
+        return compare_matches(session, owner, ids.split(","))
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) == "match_not_found" else 400)
+
+@router.get("/matches/{mid}/export.md")
+def export_match_markdown(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-04：把已有匹配报告导出为 Markdown 附件。"""
+    try:
+        content = render_match_markdown(session, owner, mid)
+    except ValueError as exc:
+        err(str(exc), 404)
+    return Response(content=content, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="match-report.md"'})
 
 @router.get("/matches/{mid}")
 def match_report(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):

@@ -33,6 +33,7 @@ async function signOut() {
         <RouterLink to="/">工作台</RouterLink>
         <RouterLink to="/resumes">简历</RouterLink>
         <RouterLink to="/jobs">岗位与匹配</RouterLink>
+        <RouterLink to="/compare">岗位对比</RouterLink>
         <RouterLink to="/suggestions">建议审核</RouterLink>
         <RouterLink to="/documents">文档</RouterLink>
         <RouterLink to="/applications">投递</RouterLink>
