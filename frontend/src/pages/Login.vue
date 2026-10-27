@@ -32,7 +32,9 @@ async function submit() {
   error.value = ''
   try {
     await login(form.username, form.password)
-    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/'
+    // 只接受站内路径：以 / 开头且不是 // 协议相对地址，避免登录后被带到外部站点。
+    const raw = route.query.redirect
+    const redirect = typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/'
     await router.replace(redirect)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '登录失败，请稍后重试'

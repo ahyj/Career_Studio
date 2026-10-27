@@ -22,7 +22,7 @@ defineProps<{ kicker: string; title: string; lede: string }>()
       <p class="brand-foot">本地部署 · 数据留在你自己的机器上</p>
     </section>
 
-    <main class="panel">
+    <section class="panel">
       <div class="card">
         <p class="kicker">{{ kicker }}</p>
         <h1>{{ title }}</h1>
@@ -30,7 +30,7 @@ defineProps<{ kicker: string; title: string; lede: string }>()
         <slot />
         <p class="foot"><slot name="footer" /></p>
       </div>
-    </main>
+    </section>
   </div>
 </template>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { currentUser, logout } from './auth'
 
@@ -12,6 +12,13 @@ const router = useRouter()
 const isAuthPage = computed(() => route.path === '/login' || route.path === '/register')
 const roleText = computed(() => (currentUser.value?.role === 'admin' ? '管理员' : '成员'))
 
+// 首次导航要等 /api/auth/me 返回，期间 route.path 还是初始的 "/"。
+// 不等 ready 就渲染，深链打开 /login 会先闪一下侧栏再消失。
+const ready = ref(false)
+router.isReady().then(() => {
+  ready.value = true
+})
+
 async function signOut() {
   await logout()
   await router.replace('/login')
@@ -20,7 +27,7 @@ async function signOut() {
 
 <template>
   <div class="shell" :class="{ 'auth-only': isAuthPage }">
-    <aside v-if="!isAuthPage">
+    <aside v-if="ready && !isAuthPage">
       <h1>Career Studio</h1>
       <nav>
         <RouterLink to="/">工作台</RouterLink>
