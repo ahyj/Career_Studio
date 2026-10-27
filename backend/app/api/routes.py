@@ -22,6 +22,7 @@ from app.schemas.cover_letter import CoverLetterOut, CoverLetterUpdateIn
 from app.schemas.interview_prep import InterviewPrepOut, InterviewPrepUpdateIn
 from app.schemas.compare_summary import CompareSummaryIn
 from app.schemas.profile_completion import ProfileDraftIn
+from app.schemas.batch import BatchJobsIn, BatchMatchIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
 from app.services import account as account_service
@@ -30,6 +31,7 @@ from app.services import recycle as recycle_service
 from app.services.storage import storage_path
 from app.services.compare import compare_matches, diff_resume_versions, render_match_markdown
 from app.services.compare_summary import summarize_comparison
+from app.services.batch import create_jobs_batch, match_batch
 from app.services.job_versions import active_job_version, create_version as create_job_version, diff_versions, list_versions
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
@@ -402,6 +404,14 @@ def create_job(payload: JobCreate, session: Session = Depends(db), owner: str = 
     job.versions = [version]; session.add(job); session.commit(); session.refresh(job)
     return {"id": job.id, "title": job.title, "versions": [{"id": version.id, "number": version.number, "status": version.status, "title": version.title, "jd_text": version.jd_text, "requirements": []}]}
 
+@router.post("/jobs/batch")
+def batch_jobs(payload: BatchJobsIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-14：批量创建岗位草稿，逐条返回成功/失败。"""
+    try:
+        return create_jobs_batch(session, owner, [item.model_dump() for item in payload.jobs])
+    except ValueError as exc:
+        err(str(exc), 400)
+
 @router.get("/jobs")
 def read_jobs(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """列出当前所有者的岗位版本和要求，供岗位编辑与匹配选择。"""
@@ -522,6 +532,14 @@ def match(payload: MatchCreate, session: Session = Depends(db), owner: str = Dep
 def match_history(job_version_id: str | None = None, resume_version_id: str | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """返回当前所有者的追加式匹配历史，可按岗位或简历版本筛选。"""
     return list_matches(session, owner, job_version_id, resume_version_id)
+
+@router.post("/matches/batch")
+def batch_matches(payload: BatchMatchIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-14：同一简历批量匹配；失败项不拖累其他。"""
+    try:
+        return match_batch(session, owner, payload.resume_version_id, payload.job_version_ids)
+    except ValueError as exc:
+        err_version(exc)
 
 @router.get("/matches/compare")
 def compare_match_reports(ids: str = "", session: Session = Depends(db), owner: str = Depends(current_owner)):
