@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.integrations.dify import AI_FALLBACK, configured_client, workflow_configured
 from app.models import Match, ResumeItem, ResumeVersion
 from app.schemas.dify_content import ProfileAIOut
+from app.services.content_audit import audit_content
 from app.services.matching import serialize_match
 from app.services.resumes import active_resume_version
 
@@ -92,6 +93,17 @@ def generate_profile_questions(db: Session, owner: str, match_id: str, client=No
     if workflow_configured(PROFILE_WORKFLOW):
         try:
             questions = _dify_questions(match.id, items, client or configured_client())
+            audit_status, audit_messages = audit_content(
+                "profile_questions",
+                questions,
+                {"requirement_ids": [item["requirement_id"] for item in items]},
+                client=client,
+            )
+            if audit_status == "blocked":
+                questions = None
+                warnings.extend(audit_messages)
+            elif audit_status == "warning":
+                warnings.extend(audit_messages)
         except Exception:
             # 任何 Dify 调用/校验失败都不能阻断：模板问题仍能引导用户补真实经历。
             questions = None

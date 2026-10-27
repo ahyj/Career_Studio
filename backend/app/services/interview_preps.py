@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.integrations.dify import AI_FALLBACK, configured_client, workflow_configured
 from app.models import Application, InterviewPrep, JobRequirement, ResumeItem
 from app.schemas.dify_content import InterviewAIOut
+from app.services.content_audit import audit_content
 from app.services.ai import _sanitize
 from app.services.cover_letters import _bullets, _tags, _text
 from app.services.job_versions import active_job_version
@@ -276,6 +277,21 @@ def generate_interview_prep(db: Session, owner: str, application_id: str, client
     if workflow_configured(INTERVIEW_WORKFLOW):
         try:
             questions, weaknesses = _dify_questions(resume_version, job_version, visible, job_title, client or configured_client())
+            audit_status, audit_messages = audit_content(
+                "interview_prep",
+                questions,
+                {
+                    "item_ids": [item.id for item in visible],
+                    "requirement_ids": [requirement.id for requirement in job_version.requirements],
+                },
+                client=client,
+            )
+            if audit_status == "blocked":
+                questions = None
+                weaknesses = []
+                warnings.extend(audit_messages)
+            elif audit_status == "warning":
+                warnings.extend(audit_messages)
         except Exception:
             # 任何 Dify 调用/校验失败都不能阻断生成：回退模板保证用户仍有练习材料。
             questions = None

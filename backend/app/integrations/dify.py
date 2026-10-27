@@ -17,6 +17,7 @@ WORKFLOW_IDS = {
     "cover": "cover_v1",
     "interview": "interview_v1",
     "profile": "profile_v1",
+    "content_audit": "content_audit_v1",
 }
 
 # 内容工作流 fallback 标记：Dify 未配置或失败时写入 warnings，前端据此提示。
@@ -46,6 +47,7 @@ def workflow_config(workflow):
         "cover_v1": (settings.dify_cover_api_key, settings.dify_cover_version, settings.dify_cover_published, settings.dify_cover_evaluated),
         "interview_v1": (settings.dify_interview_api_key, settings.dify_interview_version, settings.dify_interview_published, settings.dify_interview_evaluated),
         "profile_v1": (settings.dify_profile_api_key, settings.dify_profile_version, settings.dify_profile_published, settings.dify_profile_evaluated),
+        "content_audit_v1": (settings.dify_content_audit_api_key, settings.dify_content_audit_version, settings.dify_content_audit_published, settings.dify_content_audit_evaluated),
     }.get(workflow)
 
 
@@ -127,6 +129,9 @@ class DifyClient:
             for key in ("resume", "job", "match"):
                 if isinstance(data.get(key), list):
                     data[key] = {"items": data[key]}
+        elif workflow == "content_audit_v1":
+            # content 是 json_object、instruction 是 paragraph；都不需要包装。
+            pass
         # json_object 可选字段传 null 会被 Dify 参数校验拒绝；None 直接省略。
         return {key: value for key, value in data.items() if value is not None}
 
@@ -306,6 +311,9 @@ class MockDifyClient:
                 if item.get("status") in {"missing_evidence", "unknown"}
             ]
             return {"questions": questions}
+        if workflow == "content_audit_v1":
+            # Mock 审计默认通过；需要测 blocked 的用例显式注入自己的 client。
+            return {"status": "passed", "violations": []}
         raise DifyError("ai_workflow_unavailable")
 
 

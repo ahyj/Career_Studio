@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.integrations.dify import AI_FALLBACK, configured_client, workflow_configured
 from app.models import Application, CoverLetter, JobRequirement, ResumeItem, ResumeVersion
 from app.schemas.dify_content import CoverAIOut
+from app.services.content_audit import audit_content
 from app.services.ai import _sanitize
 from app.services.job_versions import active_job_version
 from app.services.resumes import active_resume_version
@@ -295,7 +296,19 @@ def generate_cover_letter(db: Session, owner: str, application_id: str, client=N
     if workflow_configured(COVER_WORKFLOW):
         try:
             paragraphs, caveats = _dify_paragraphs(resume_version, job_version, visible, job_title, client or configured_client())
-            warnings.extend(caveats)
+            audit_status, audit_messages = audit_content(
+                "cover_letter",
+                paragraphs,
+                {"item_ids": [item.id for item in visible], "requirement_ids": [requirement.id for requirement in job_version.requirements]},
+                client=client,
+            )
+            if audit_status == "blocked":
+                paragraphs = None
+                warnings.extend(audit_messages)
+            else:
+                warnings.extend(caveats)
+                if audit_status == "warning":
+                    warnings.extend(audit_messages)
         except Exception:
             # 任何 Dify 调用/校验失败都不能阻断生成：保持用户可编辑的模板骨架。
             paragraphs = None

@@ -65,3 +65,18 @@ class ProfileAIOut(BaseModel):
     """A4 输出：最多 8 个问题，与一屏可处理的数量对齐。"""
     model_config = ConfigDict(extra="forbid")
     questions: list[ProfileAIQuestion] = Field(default_factory=list, max_length=8)
+
+
+class ContentAuditViolation(BaseModel):
+    """单条审计结论；message 是对用户可读的边界说明，不含正文全文。"""
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=80)
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class ContentAuditOut(BaseModel):
+    """A6-CONTENT 输出：passed/warning/blocked；blocked 必须至少一条 violation。"""
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["passed", "warning", "blocked"]
+    violations: list[ContentAuditViolation] = Field(default_factory=list, max_length=20)
+

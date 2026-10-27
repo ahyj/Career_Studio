@@ -60,6 +60,11 @@ class Settings:
     dify_profile_version = os.getenv("DIFY_PROFILE_VERSION", "")
     dify_profile_published = os.getenv("DIFY_PROFILE_PUBLISHED", "false").lower() == "true"
     dify_profile_evaluated = os.getenv("DIFY_PROFILE_EVALUATED", "false").lower() == "true"
+    # A6-CONTENT：审计求职信/面试准备/资料补全内容；未配置时内容仍可生成但标记未审计。
+    dify_content_audit_api_key = os.getenv("DIFY_CONTENT_AUDIT_API_KEY", "")
+    dify_content_audit_version = os.getenv("DIFY_CONTENT_AUDIT_VERSION", "")
+    dify_content_audit_published = os.getenv("DIFY_CONTENT_AUDIT_PUBLISHED", "false").lower() == "true"
+    dify_content_audit_evaluated = os.getenv("DIFY_CONTENT_AUDIT_EVALUATED", "false").lower() == "true"
     # V1.1 认证：本地 HTTP 默认 Cookie Secure=false；部署 HTTPS 时置 true。
     auth_cookie_name = os.getenv("AUTH_COOKIE_NAME", "cs_session")
     auth_session_days = int(os.getenv("AUTH_SESSION_DAYS", "7"))
