@@ -1,20 +1,27 @@
-"""面试准备服务（V1.5 FUT-12）：确定性模板生成问题/STAR 提纲，不接 Dify。
+"""面试准备服务（V1.5 FUT-12）：优先可选 Dify A9，失败回退确定性模板。
 
 边界：
-- 只读取 confirmed 的简历/岗位版本，不调用 Dify、不做语义推断，也不补写简历里
-  没有的经历；每个问题用 evidence_ids 指回真实 resume_items/job_requirements，
-  无事实依据的 STAR 字段留空，并用 need_fact=true 标出“需补事实”；
+- 只读取 confirmed 的简历/岗位版本；Dify 可用时调用 interview_v1，不可用/输出
+  不合法时回退模板，不阻断用户；
+- 每个问题用 evidence_ids 指回真实 resume_items/job_requirements，Dify 输出
+  的来源 ID 必须属于该投递固定版本，否则整次输出作废并 fallback；
+- 无事实依据的 STAR 字段留空，并用 need_fact=true 标出“需补事实”；
 - weaknesses 只列事实缺口，不评价能力、不预测面试结果；
-- 只创建 draft，不提供 confirmed 入口：模板输出只是候选，由用户自己练习/补充。
+- 只创建 draft，不提供 confirmed 入口：输出只是候选，由用户自己练习/补充。
 """
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.integrations.dify import AI_FALLBACK, configured_client, workflow_configured
 from app.models import Application, InterviewPrep, JobRequirement, ResumeItem
+from app.schemas.dify_content import InterviewAIOut
+from app.services.ai import _sanitize
 from app.services.cover_letters import _bullets, _tags, _text
 from app.services.job_versions import active_job_version
 from app.services.resumes import active_resume_version
+
+INTERVIEW_WORKFLOW = "interview_v1"
 
 # 生成结果固定 5–8 个问题：少于 5 个用户没有练习价值，多于 8 个会稀释重点。
 MIN_QUESTIONS = 5
@@ -138,47 +145,8 @@ def _dedupe(items: list[str]) -> list[str]:
     return result
 
 
-def serialize_interview_prep(row: InterviewPrep) -> dict:
-    """API 输出：问题/缺口 + 绑定版本，不返回 owner 等内部字段。"""
-    return {
-        "id": row.id,
-        "application_id": row.application_id,
-        "job_version_id": row.job_version_id,
-        "resume_version_id": row.resume_version_id,
-        "status": row.status,
-        "questions": row.questions or [],
-        "weaknesses": row.weaknesses or [],
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    }
-
-
-def generate_interview_prep(db: Session, owner: str, application_id: str) -> InterviewPrep:
-    """按投递固定引用的版本生成 draft 面试准备。
-
-    校验顺序：投递归属 → 两个版本归属/父对象未删除 → 简历 confirmed → 岗位 confirmed。
-    任何一步失败都不落库；通过后每次调用新增一条历史，允许用户保留多版问题。
-    """
-    application = db.query(Application).filter_by(id=application_id, owner_id=owner).first()
-    if application is None:
-        raise ValueError("application_not_found")
-    # active_* 同时校验父对象未进回收站；这里收敛成本模块的固定错误码。
-    try:
-        resume_version = active_resume_version(db, owner, application.resume_version_id)
-    except ValueError:
-        raise ValueError("version_not_found")
-    try:
-        job_version = active_job_version(db, owner, application.job_version_id)
-    except ValueError:
-        raise ValueError("job_version_not_found")
-    if resume_version.status != "confirmed":
-        raise ValueError("confirmed_version_required")
-    if job_version.status != "confirmed":
-        raise ValueError("job_version_not_confirmed")
-
-    visible = [item for item in resume_version.items if item.visible]
-    job_title = _text(job_version.title) or _text(job_version.job.title) or "该岗位"
-
+def _deterministic_questions(visible: list[ResumeItem], job_version, job_title: str) -> tuple[list[dict], list[str]]:
+    """现有模板生成：从 confirmed 条目/要求出题，作为 Dify 不可用时的兜底。"""
     questions: list[dict] = []
     gaps: list[str] = []
     for item in visible:
@@ -206,6 +174,114 @@ def generate_interview_prep(db: Session, owner: str, application_id: str) -> Int
         questions.extend(padding)
         gaps.append("部分问题缺少简历事实支撑，需要补充真实经历细节。")
     questions = questions[:MAX_QUESTIONS]
+    # 只保留事实缺口，最多 6 条；不写“面试可能失败”等预测。
+    return questions, _dedupe(gaps)[:6]
+
+
+def _dify_inputs(resume_version, job_version, visible: list[ResumeItem], job_title: str) -> dict:
+    """构造 A9 Start 输入：resume/job 为对象，发送前去掉联系方式字段。"""
+    return {
+        "resume": {
+            "version_id": resume_version.id,
+            "items": [
+                {"id": item.id, "type": item.item_type, "data": _sanitize(item.data or {})}
+                for item in visible
+            ],
+        },
+        "job": {
+            "version_id": job_version.id,
+            "title": job_title,
+            "requirements": [
+                {
+                    "id": requirement.id,
+                    "text": requirement.text,
+                    "category": requirement.category,
+                    "required": requirement.required,
+                    "weight": requirement.weight,
+                }
+                for requirement in job_version.requirements
+            ],
+        },
+        "instruction": "只根据 resume 与 job 中已有事实提问；STAR 缺什么就留空，不得编造经历或结果；所有 evidence ID 必须来自输入。",
+    }
+
+
+def _dify_questions(resume_version, job_version, visible: list[ResumeItem], job_title: str, client) -> tuple[list[dict], list[str]]:
+    """调用 interview_v1 并校验严格 Schema 与证据 ID；越界抛错交给上层 fallback。"""
+    result = client.run(INTERVIEW_WORKFLOW, _dify_inputs(resume_version, job_version, visible, job_title))
+    output = InterviewAIOut.model_validate(result)
+    # 只允许引用本次实际发送的可见条目与岗位要求；隐藏条目不应出现在 AI 输出里。
+    allowed = {item.id for item in visible} | {
+        requirement.id for requirement in job_version.requirements
+    }
+    questions = []
+    for question in output.questions:
+        if any(evidence_id not in allowed for evidence_id in question.evidence_ids):
+            raise ValueError("invalid_evidence")
+        questions.append(_question(question.question, question.evidence_ids, question.star.model_dump(), question.need_fact))
+    return questions, output.weaknesses
+
+
+def serialize_interview_prep(row: InterviewPrep) -> dict:
+    """API 输出：问题/缺口 + 绑定版本，不返回 owner 等内部字段。
+
+    warnings 只在本次生成时存在（未持久化）：模板 fallback 标 ai_fallback。
+    """
+    return {
+        "id": row.id,
+        "application_id": row.application_id,
+        "job_version_id": row.job_version_id,
+        "resume_version_id": row.resume_version_id,
+        "status": row.status,
+        "questions": row.questions or [],
+        "weaknesses": row.weaknesses or [],
+        "warnings": getattr(row, "ai_warnings", None) or [],
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def generate_interview_prep(db: Session, owner: str, application_id: str, client=None) -> InterviewPrep:
+    """按投递固定引用的版本生成 draft 面试准备。
+
+    校验顺序：投递归属 → 两个版本归属/父对象未删除 → 简历 confirmed → 岗位 confirmed。
+    任何一步失败都不落库；通过后每次调用新增一条历史，允许用户保留多版问题。
+
+    interview workflow 四要素齐全时优先调 Dify（client 仅供测试注入）；未配置、
+    超时、Schema 失败或证据 ID 越界都回退模板，并在 warnings 标 ai_fallback。
+    """
+    application = db.query(Application).filter_by(id=application_id, owner_id=owner).first()
+    if application is None:
+        raise ValueError("application_not_found")
+    # active_* 同时校验父对象未进回收站；这里收敛成本模块的固定错误码。
+    try:
+        resume_version = active_resume_version(db, owner, application.resume_version_id)
+    except ValueError:
+        raise ValueError("version_not_found")
+    try:
+        job_version = active_job_version(db, owner, application.job_version_id)
+    except ValueError:
+        raise ValueError("job_version_not_found")
+    if resume_version.status != "confirmed":
+        raise ValueError("confirmed_version_required")
+    if job_version.status != "confirmed":
+        raise ValueError("job_version_not_confirmed")
+
+    visible = [item for item in resume_version.items if item.visible]
+    job_title = _text(job_version.title) or _text(job_version.job.title) or "该岗位"
+
+    warnings: list[str] = []
+    questions = None
+    weaknesses: list[str] = []
+    if workflow_configured(INTERVIEW_WORKFLOW):
+        try:
+            questions, weaknesses = _dify_questions(resume_version, job_version, visible, job_title, client or configured_client())
+        except Exception:
+            # 任何 Dify 调用/校验失败都不能阻断生成：回退模板保证用户仍有练习材料。
+            questions = None
+    if questions is None:
+        questions, weaknesses = _deterministic_questions(visible, job_version, job_title)
+        warnings.append(AI_FALLBACK)
 
     row = InterviewPrep(
         owner_id=owner,
@@ -214,12 +290,13 @@ def generate_interview_prep(db: Session, owner: str, application_id: str) -> Int
         resume_version_id=application.resume_version_id,
         status="draft",
         questions=questions,
-        # 只保留事实缺口，最多 6 条；不写“面试可能失败”等预测。
-        weaknesses=_dedupe(gaps)[:6],
+        weaknesses=weaknesses,
     )
     db.add(row)
     db.commit()
     db.refresh(row)
+    # 非列属性只用于本次响应提示，不落库。
+    row.ai_warnings = warnings
     return row
 
 

@@ -44,5 +44,7 @@ class CoverLetterOut(BaseModel):
     content: str
     paragraphs: list[CoverLetterParagraphOut] = Field(default_factory=list)
     status: str
+    # 生成期提示：Dify 不可用/校验失败时为 ai_fallback；历史读取为空列表。
+    warnings: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

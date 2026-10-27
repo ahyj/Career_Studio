@@ -11,10 +11,14 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.integrations.dify import AI_FALLBACK, configured_client, workflow_configured
 from app.models import Application, CoverLetter, JobRequirement, ResumeItem, ResumeVersion
+from app.schemas.dify_content import CoverAIOut
+from app.services.ai import _sanitize
 from app.services.job_versions import active_job_version
 from app.services.resumes import active_resume_version
 
+COVER_WORKFLOW = "cover_v1"
 # 能写成事实句的条目类型；basics 只用于署名/自我介绍，其余未知类型一律跳过，
 # 宁可少写一句，也不把未知 JSON 当成经历。
 _FACT_TYPES = {"experience", "project", "projects", "education", "skill", "skills", "summary"}
@@ -153,8 +157,83 @@ def _requirement_paragraph(job_version) -> dict | None:
     )
 
 
+def _deterministic_paragraphs(visible: list[ResumeItem], job_version, job_title: str) -> list[dict]:
+    """现有模板生成：只复述 confirmed 条目与岗位要求，作为 Dify 不可用时的兜底。"""
+    name, name_item_id = _name_and_item(visible)
+    greeting = _paragraph("尊敬的招聘负责人：")
+    intro = (
+        f"我是{name}，写信申请贵单位的「{job_title}」岗位，希望有机会参与后续沟通。"
+        if name else
+        f"我写信申请贵单位的「{job_title}」岗位，希望有机会参与后续沟通。"
+    )
+    paragraphs = [greeting, _paragraph(intro, [name_item_id] if name_item_id else [])]
+
+    requirement = _requirement_paragraph(job_version)
+    facts = _fact_paragraphs(visible)
+    # 总段数上限 5：有要求段时事实只保留一段；无要求时最多两段事实。
+    paragraphs.extend(facts[:1] if requirement else facts)
+    if requirement:
+        paragraphs.append(requirement)
+    paragraphs.append(_paragraph("感谢您抽出时间阅读。期待有机会进一步沟通，并补充您需要的信息。"))
+    return paragraphs
+
+
+def _dify_inputs(resume_version, job_version, visible: list[ResumeItem], job_title: str) -> dict:
+    """构造 A10 Start 输入：resume/job 都是对象，不是裸数组。
+
+    发送前用 _sanitize 去掉邮箱/电话等联系方式字段；姓名仍保留，因为求职信需要
+    自我介绍，且用户在投递里已经选择了这条简历版本。
+    """
+    return {
+        "resume": {
+            "version_id": resume_version.id,
+            "items": [
+                {"id": item.id, "type": item.item_type, "data": _sanitize(item.data or {})}
+                for item in visible
+            ],
+        },
+        "job": {
+            "version_id": job_version.id,
+            "title": job_title,
+            "requirements": [
+                {
+                    "id": requirement.id,
+                    "text": requirement.text,
+                    "category": requirement.category,
+                    "required": requirement.required,
+                    "weight": requirement.weight,
+                }
+                for requirement in job_version.requirements
+            ],
+        },
+        "instruction": "只根据 resume 与 job 中已有事实起草求职信；不得编造经历、动机或数字；段落用中文；所有来源 ID 必须来自输入。",
+    }
+
+
+def _dify_paragraphs(resume_version, job_version, visible: list[ResumeItem], job_title: str, client) -> tuple[list[dict], list[str]]:
+    """调用 cover_v1 并校验严格 Schema 与来源 ID；任何越界都抛错交给上层 fallback。"""
+    result = client.run(COVER_WORKFLOW, _dify_inputs(resume_version, job_version, visible, job_title))
+    output = CoverAIOut.model_validate(result)
+    # 只允许引用本次实际发送的可见条目；隐藏条目不应出现在 AI 输出里。
+    item_ids = {item.id for item in visible}
+    requirement_ids = {requirement.id for requirement in job_version.requirements}
+    paragraphs = []
+    for paragraph in output.paragraphs:
+        if any(item_id not in item_ids for item_id in paragraph.source_item_ids) or any(
+            requirement_id not in requirement_ids for requirement_id in paragraph.source_requirement_ids
+        ):
+            # 来源必须来自该投递固定引用的版本，跨版本/伪造 ID 一律拒绝。
+            raise ValueError("invalid_paragraph_source")
+        paragraphs.append(_paragraph(paragraph.text, paragraph.source_item_ids, paragraph.source_requirement_ids))
+    return paragraphs, output.caveats
+
+
 def serialize_cover_letter(row: CoverLetter) -> dict:
-    """API 输出：正文 + 逐段来源，不返回 owner 等内部字段。"""
+    """API 输出：正文 + 逐段来源，不返回 owner 等内部字段。
+
+    warnings 只在本次生成时存在（未持久化）：模板 fallback 标 ai_fallback，
+    Dify 成功时带模型的 caveats，历史读取时为空列表。
+    """
     return {
         "id": row.id,
         "application_id": row.application_id,
@@ -164,6 +243,7 @@ def serialize_cover_letter(row: CoverLetter) -> dict:
         "content": row.content,
         "paragraphs": row.paragraphs or [],
         "status": row.status,
+        "warnings": getattr(row, "ai_warnings", None) or [],
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
@@ -179,12 +259,16 @@ def export_cover_letter_markdown(row: CoverLetter) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate_cover_letter(db: Session, owner: str, application_id: str) -> CoverLetter:
+def generate_cover_letter(db: Session, owner: str, application_id: str, client=None) -> CoverLetter:
     """按投递固定引用的版本生成 draft 求职信。
 
     校验顺序：投递归属 → 两个版本归属/未进回收站 → 简历 confirmed → 岗位 confirmed。
     任何一步失败都不落库，避免留下半成品草稿；通过后每次调用都新增一条历史，
     允许用户保留多版措辞，列表按创建时间倒序取最新。
+
+    cover workflow 四要素齐全时优先调 Dify（client 仅供测试注入）；Dify 未配置、
+    超时、Schema 失败或来源 ID 越界都回退到模板生成，不阻断用户，并在 warnings
+    里标 ai_fallback。AI 输出仍然只是 draft，不写 confirmed、不改匹配结论。
     """
     application = db.query(Application).filter_by(id=application_id, owner_id=owner).first()
     if application is None:
@@ -204,24 +288,20 @@ def generate_cover_letter(db: Session, owner: str, application_id: str) -> Cover
         raise ValueError("job_version_not_confirmed")
 
     visible = [item for item in resume_version.items if item.visible]
-    name, name_item_id = _name_and_item(visible)
     job_title = _text(job_version.title) or _text(job_version.job.title) or "该岗位"
 
-    greeting = _paragraph("尊敬的招聘负责人：")
-    intro = (
-        f"我是{name}，写信申请贵单位的「{job_title}」岗位，希望有机会参与后续沟通。"
-        if name else
-        f"我写信申请贵单位的「{job_title}」岗位，希望有机会参与后续沟通。"
-    )
-    paragraphs = [greeting, _paragraph(intro, [name_item_id] if name_item_id else [])]
-
-    requirement = _requirement_paragraph(job_version)
-    facts = _fact_paragraphs(visible)
-    # 总段数上限 5：有要求段时事实只保留一段；无要求时最多两段事实。
-    paragraphs.extend(facts[:1] if requirement else facts)
-    if requirement:
-        paragraphs.append(requirement)
-    paragraphs.append(_paragraph("感谢您抽出时间阅读。期待有机会进一步沟通，并补充您需要的信息。"))
+    warnings: list[str] = []
+    paragraphs = None
+    if workflow_configured(COVER_WORKFLOW):
+        try:
+            paragraphs, caveats = _dify_paragraphs(resume_version, job_version, visible, job_title, client or configured_client())
+            warnings.extend(caveats)
+        except Exception:
+            # 任何 Dify 调用/校验失败都不能阻断生成：保持用户可编辑的模板骨架。
+            paragraphs = None
+    if paragraphs is None:
+        paragraphs = _deterministic_paragraphs(visible, job_version, job_title)
+        warnings.append(AI_FALLBACK)
 
     content = "\n\n".join(paragraph["text"] for paragraph in paragraphs)
     row = CoverLetter(
@@ -237,6 +317,8 @@ def generate_cover_letter(db: Session, owner: str, application_id: str) -> Cover
     db.add(row)
     db.commit()
     db.refresh(row)
+    # 非列属性只用于本次响应提示，不落库；历史读取时 warnings 为空。
+    row.ai_warnings = warnings
     return row
 
 

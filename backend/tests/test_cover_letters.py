@@ -14,10 +14,17 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
+from app.core.config import settings
 from app.db.session import SessionLocal
+from app.integrations.dify import MockDifyClient
 from app.main import app
 from app.models import Application, CoverLetter, Job, JobVersion, Resume, ResumeVersion
-from app.services.cover_letters import get_cover_letter, update_cover_letter
+from app.services.cover_letters import (
+    generate_cover_letter,
+    get_cover_letter,
+    serialize_cover_letter,
+    update_cover_letter,
+)
 
 client = TestClient(app)
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -277,3 +284,107 @@ def test_cover_letters_migration_upgrade_and_downgrade(tmp_path, monkeypatch):
 
     command.upgrade(config, "head")
     assert "cover_letters" in _tables(url)
+
+
+# ===== Dify 可选接入（A10 / cover_v1）=====
+
+def _configure_cover(monkeypatch):
+    """把 cover workflow 配成“已就绪”，用于测试已配置分支。"""
+    monkeypatch.setattr(settings, "dify_cover_api_key", "test-key-not-real")
+    monkeypatch.setattr(settings, "dify_cover_version", "cover-2026-10")
+    monkeypatch.setattr(settings, "dify_cover_published", True)
+    monkeypatch.setattr(settings, "dify_cover_evaluated", True)
+
+
+def _unconfigure_cover(monkeypatch):
+    """显式置空 cover workflow，避免本地 .env 让“未配置”用例走别的分支。"""
+    monkeypatch.setattr(settings, "dify_cover_api_key", "")
+    monkeypatch.setattr(settings, "dify_cover_version", "")
+    monkeypatch.setattr(settings, "dify_cover_published", False)
+    monkeypatch.setattr(settings, "dify_cover_evaluated", False)
+
+
+class _FixedClient:
+    """返回固定输出的 client 替身，用来覆盖非法 Schema/伪造来源分支。"""
+
+    last_meta = {"model": "fake", "tokens": 0, "engine_run_id": "fake"}
+
+    def __init__(self, result):
+        self.result = result
+
+    def run(self, workflow, inputs):
+        return self.result
+
+
+def _generate_via_service(application_id: str, client) -> dict:
+    with SessionLocal() as session:
+        return serialize_cover_letter(generate_cover_letter(session, "local-owner", application_id, client=client))
+
+
+def test_cover_letter_uses_mock_dify_when_configured(monkeypatch):
+    """场景：cover 配置齐全 + Mock；预期用 AI 段落落库，来源真实且不标 fallback。"""
+    _configure_cover(monkeypatch)
+    resume, job, application = _sample_application()
+
+    body = _generate_via_service(application["id"], MockDifyClient())
+
+    assert body["status"] == "draft"
+    assert body["warnings"] == ["Mock 输出，仅用于流程测试"]
+    assert any(paragraph["text"].startswith("Mock 求职信") for paragraph in body["paragraphs"])
+    assert body["content"] == "\n\n".join(paragraph["text"] for paragraph in body["paragraphs"])
+    item_ids = {item["id"] for item in resume["items"]}
+    requirement_ids = {item["id"] for item in job["requirements"]}
+    for paragraph in body["paragraphs"]:
+        assert set(paragraph["source_item_ids"]) <= item_ids
+        assert set(paragraph["source_requirement_ids"]) <= requirement_ids
+    with SessionLocal() as session:
+        stored = session.get(CoverLetter, body["id"])
+        assert stored is not None and stored.status == "draft"
+        assert stored.paragraphs == body["paragraphs"]
+
+
+def test_cover_letter_rejects_fabricated_source_and_falls_back(monkeypatch):
+    """场景：AI 段落引用不存在的条目 ID；预期拒绝并回退模板，不落伪造正文。"""
+    _configure_cover(monkeypatch)
+    _resume, _job, application = _sample_application()
+    fake = _FixedClient({
+        "paragraphs": [{"text": "伪造来源的段落。", "source_item_ids": ["not-a-real-item"], "source_requirement_ids": []}],
+        "caveats": [],
+    })
+
+    body = _generate_via_service(application["id"], fake)
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert "伪造来源的段落" not in body["content"]
+    # 回退后仍是可编辑模板：问候段 + 申请段 + 结尾。
+    assert body["paragraphs"][0]["text"] == "尊敬的招聘负责人："
+    assert len(body["paragraphs"]) >= 3
+
+
+def test_cover_letter_rejects_unknown_ai_field_and_falls_back(monkeypatch):
+    """场景：AI 输出多出未知字段；预期严格 Schema 拒绝并回退模板。"""
+    _configure_cover(monkeypatch)
+    _resume, _job, application = _sample_application()
+    fake = _FixedClient({
+        "paragraphs": [{"text": "带额外字段的段落。", "source_item_ids": [], "source_requirement_ids": [], "source_url": "https://x"}],
+        "caveats": [],
+    })
+
+    body = _generate_via_service(application["id"], fake)
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert "带额外字段的段落" not in body["content"]
+
+
+def test_cover_letter_unconfigured_keeps_deterministic_fallback(monkeypatch):
+    """场景：cover 未配置；预期完全不调 Dify，模板输出与原有契约一致。"""
+    _unconfigure_cover(monkeypatch)
+    _resume, _job, application = _sample_application()
+
+    body = _generate_via_service(application["id"], MockDifyClient())
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert 3 <= len(body["paragraphs"]) <= 5
+    assert body["paragraphs"][0]["text"] == "尊敬的招聘负责人："
+    assert body["content"].endswith("并补充您需要的信息。")
+    assert "Mock 求职信" not in body["content"]

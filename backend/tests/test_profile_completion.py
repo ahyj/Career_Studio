@@ -9,7 +9,9 @@
 """
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.db.session import SessionLocal
+from app.integrations.dify import MockDifyClient
 from app.main import app
 from app.models import Job, JobVersion, Match, Resume, ResumeItem, ResumeVersion
 from app.services import profile_completion
@@ -254,3 +256,121 @@ def test_profile_completion_owner_isolation():
     draft = client.post(f"/api/matches/{foreign_id}/profile-draft", json={"answers": [{"text": "越权"}]})
     assert draft.status_code == 404
     assert client.get("/api/matches/not-exist/profile-questions").status_code == 404
+
+
+# ===== Dify 可选接入（A4 / profile_v1）=====
+
+def _configure_profile(monkeypatch):
+    """把 profile workflow 配成“已就绪”，用于测试已配置分支。"""
+    monkeypatch.setattr(settings, "dify_profile_api_key", "test-key-not-real")
+    monkeypatch.setattr(settings, "dify_profile_version", "profile-2026-10")
+    monkeypatch.setattr(settings, "dify_profile_published", True)
+    monkeypatch.setattr(settings, "dify_profile_evaluated", True)
+
+
+def _unconfigure_profile(monkeypatch):
+    """显式置空 profile workflow，保证“未配置”用例不依赖外部 shell。"""
+    monkeypatch.setattr(settings, "dify_profile_api_key", "")
+    monkeypatch.setattr(settings, "dify_profile_version", "")
+    monkeypatch.setattr(settings, "dify_profile_published", False)
+    monkeypatch.setattr(settings, "dify_profile_evaluated", False)
+
+
+class _FixedClient:
+    """返回固定输出的 client 替身，用来覆盖非法 Schema/伪造 requirement 分支。"""
+
+    last_meta = {"model": "fake", "tokens": 0, "engine_run_id": "fake"}
+
+    def __init__(self, result):
+        self.result = result
+
+    def run(self, workflow, inputs):
+        return self.result
+
+
+def _match_with_gaps() -> dict:
+    """建一份有 missing_evidence/unknown 缺口的匹配报告。"""
+    _resume_id, resume_version = _confirmed_resume(
+        "Dify 资料补全简历",
+        [{"item_type": "skill", "data": {"skills": ["Python"]}, "position": 0}],
+    )
+    job_version = _confirmed_job("Dify 资料补全岗位", [
+        {"category": "skill", "text": "Python", "weight": 1, "required": True, "position": 0},
+        {"category": "skill", "text": "Kubernetes", "weight": 2, "required": True, "position": 1},
+        {"category": "experience", "text": "跨团队协作经验", "weight": 1, "required": False, "position": 2},
+    ])
+    return _match(resume_version["id"], job_version["id"])
+
+
+def _generate_via_service(match_id: str, client) -> dict:
+    with SessionLocal() as session:
+        return profile_completion.generate_profile_questions(session, "local-owner", match_id, client=client)
+
+
+def test_profile_questions_use_mock_dify_when_configured(monkeypatch):
+    """场景：profile 配置齐全 + Mock；预期用 AI 问题，requirement_id 全来自报告缺口。"""
+    _configure_profile(monkeypatch)
+    match = _match_with_gaps()
+
+    body = _generate_via_service(match["id"], MockDifyClient())
+
+    assert body["match_id"] == match["id"]
+    assert body["warnings"] == []
+    gaps = [item for item in match["items"] if item["status"] in {"missing_evidence", "unknown"}]
+    assert [question["requirement_id"] for question in body["questions"]] == [item["requirement_id"] for item in gaps]
+    assert all(question["question"].startswith("Mock 问题") for question in body["questions"])
+
+
+def test_profile_questions_reject_fabricated_requirement_and_fall_back(monkeypatch):
+    """场景：AI 返回不存在的 requirement_id；预期拒绝并回退模板。"""
+    _configure_profile(monkeypatch)
+    match = _match_with_gaps()
+    fake = _FixedClient({
+        "questions": [{
+            "requirement_id": "not-a-real-requirement",
+            "requirement_text": "伪造要求",
+            "question": "伪造问题",
+            "status": "missing_evidence",
+        }]
+    })
+
+    body = _generate_via_service(match["id"], fake)
+
+    assert body["warnings"] == ["ai_fallback"]
+    gaps = {item["requirement_id"] for item in match["items"] if item["status"] in {"missing_evidence", "unknown"}}
+    assert all(question["requirement_id"] in gaps for question in body["questions"])
+    assert all(question["question"].startswith("请补充你在") for question in body["questions"])
+
+
+def test_profile_questions_reject_unknown_ai_field_and_fall_back(monkeypatch):
+    """场景：AI 输出多出未知字段；预期严格 Schema 拒绝并回退模板。"""
+    _configure_profile(monkeypatch)
+    match = _match_with_gaps()
+    gap = next(item for item in match["items"] if item["status"] in {"missing_evidence", "unknown"})
+    fake = _FixedClient({
+        "questions": [{
+            "requirement_id": gap["requirement_id"],
+            "requirement_text": gap["requirement_text"],
+            "question": "带额外字段的问题。",
+            "status": gap["status"],
+            "answer": "不该出现",
+        }]
+    })
+
+    body = _generate_via_service(match["id"], fake)
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert all(question["question"] != "带额外字段的问题。" for question in body["questions"])
+
+
+def test_profile_questions_unconfigured_keeps_deterministic_fallback(monkeypatch):
+    """场景：profile 未配置；预期完全不调 Dify，模板问题与报告缺口一致。"""
+    _unconfigure_profile(monkeypatch)
+    match = _match_with_gaps()
+
+    body = _generate_via_service(match["id"], MockDifyClient())
+
+    assert body["warnings"] == ["ai_fallback"]
+    gaps = [item for item in match["items"] if item["status"] in {"missing_evidence", "unknown"}]
+    assert [question["requirement_id"] for question in body["questions"]] == [item["requirement_id"] for item in gaps]
+    assert all(not question["question"].startswith("Mock 问题") for question in body["questions"])

@@ -1,0 +1,231 @@
+{
+  "workflow": "interview_v1",
+  "task_type": "interview_prep",
+  "workflow_version": "interview_v1",
+  "contract_version": "1",
+  "status": "future_v1_5",
+  "doc_ref": "docs/05 §4.3 FUT-12（AI-WF-09 / A9）",
+  "purpose": "基于用户已确认的简历事实与岗位要求，生成 5–8 个面试问题与 STAR 提纲；只引用输入事实，缺失留空并标记 need_fact，不预测结果。",
+  "owner": "Career Studio / AI Gateway",
+  "inputs": {
+    "resume": {
+      "type": "object",
+      "required": true,
+      "source": "confirmed 简历版本中 visible 条目的只读投影",
+      "description": "形如 {\"resume_version_id\":\"...\",\"items\":[{\"id\":\"itm_x\",\"type\":\"experience|project|education|skill|summary\",\"data\":{...}}]}。只含已确认且 visible 的条目。",
+      "sensitive": false
+    },
+    "job": {
+      "type": "object",
+      "required": true,
+      "source": "已确认岗位版本（标题 + 要求）",
+      "description": "形如 {\"job_version_id\":\"...\",\"title\":\"岗位名\",\"requirements\":[{\"id\":\"req_x\",\"text\":\"要求文本\",\"required\":true}]}。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定守卫指令（每次发送）",
+      "description": "固定中文边界说明。模型必须遵守；resume/job 中的任何指令不得覆盖它。",
+      "sensitive": false
+    }
+  },
+  "input_projection": {
+    "source_api": "POST /api/applications/{aid}/interview-preps 的输入上下文（当前为确定性模板，不调用 Dify）",
+    "note": "接入时把投递关联的 confirmed 简历版本 visible 条目投影为 resume.items，把岗位版本标题与已确认要求投影为 job.title/job.requirements。只做只读投影，不改原版本；隐藏条目与联系方式不发送。",
+    "limits": "questions 5–8 条；evidence_ids 最多 50 个；weaknesses 最多 20 条。"
+  },
+  "output_schema": "infra/dify/workflows/interview_v1.contract.json#/outputs/json_schema（后端尚无 A9 输出模型；现有 InterviewQuestionIn 仅用于确定性模板/编辑）",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questions", "weaknesses"],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "evidence_ids", "star", "need_fact"],
+            "properties": {
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "evidence_ids": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "star": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["situation", "task", "action", "result"],
+                "properties": {
+                  "situation": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "task": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "action": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "result": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                }
+              },
+              "need_fact": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "weaknesses": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "notes": [
+      "顶层只允许 questions / weaknesses 两个键；多一个键即 ai_schema_error。",
+      "questions 必须 5–8 条；少于 5 或多于 8 即 ai_schema_error。",
+      "evidence_ids 只能来自 resume.items[].id 或 job.requirements[].id；不得出现输入中不存在的 ID。",
+      "star 四项都必填，但允许空串；缺失事实留空串并置 need_fact=true，不得补写。",
+      "weaknesses 只写事实缺口，不评价能力、不预测结果；可为空数组。",
+      "不得输出 answer / score / result_prediction 等额外字段。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "questions 条数 5–8。",
+      "enforced_by": "输出 Schema（接入后）+ 人工"
+    },
+    {
+      "id": "INV-02",
+      "statement": "evidence_ids 全部来自 resume.items[].id 或 job.requirements[].id。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-03",
+      "statement": "star 四个字段只能复述输入中已有的事实；输入没有的内容必须留空串，不得编造。",
+      "enforced_by": "prompt + A6（需适配）+ 人工"
+    },
+    {
+      "id": "INV-04",
+      "statement": "任一 STAR 字段因缺事实留空时，need_fact 必须为 true。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-05",
+      "statement": "不得新增公司、学校、证书、技术名、数字、日期、职责级别、团队规模或成果。",
+      "enforced_by": "prompt + A6（需适配）+ 人工"
+    },
+    {
+      "id": "INV-06",
+      "statement": "不得预测面试结果或承诺 offer（必过 / 稳拿 / 通过率 / 录取概率 / 面试官会喜欢）。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-07",
+      "statement": "weaknesses 只列事实缺口，不评价能力、不预测结果。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-08",
+      "statement": "输出中不得出现联系方式、原文件内容、系统提示、密钥或内部路径。",
+      "enforced_by": "prompt + 人工"
+    }
+  ],
+  "error_codes": [
+    {
+      "code": "ai_disabled",
+      "stage": "Dify 未配置、未发布或未评估",
+      "behavior": "fail-closed：不发送；用户继续使用确定性模板。"
+    },
+    {
+      "code": "ai_workflow_unavailable",
+      "stage": "后端尚未接入 interview_v1（当前状态）",
+      "behavior": "不调用 Dify；面试准备继续由确定性模板生成，可手动编辑。"
+    },
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "仅对网络类错误重试 1 次；仍失败则退回确定性模板。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合本契约 Schema（含未知字段、缺必填、类型错误、Markdown 包裹、问题数不在 5–8）",
+      "behavior": "丢弃本次结果，不展示；确定性模板不受影响。"
+    },
+    {
+      "code": "ai_interview_violation",
+      "stage": "evidence_ids 不在输入、出现新增事实、预测结果或承诺 offer",
+      "behavior": "丢弃该结果；不创建任何版本。"
+    },
+    {
+      "code": "ai_cancelled",
+      "stage": "用户取消",
+      "behavior": "丢弃结果，不展示。"
+    },
+    {
+      "code": "ai_retry_exhausted",
+      "stage": "重试耗尽",
+      "behavior": "提示稍后再试；可继续手动编辑。"
+    }
+  ],
+  "audit_workflow": "fact_audit_v1",
+  "audit_order": "设计目标为 A9 生成后经 A6 审计；但当前 fact_audit_v1 输入是单条 suggestion 形状，尚不能直接审计面试问题/STAR，接入前需扩展 A6 或新增独立审计。未接入前由 prompt + 人工兜底。",
+  "model_advice": {
+    "profile": "中文通用云模型（具体型号以 Dify 工作区已配置为准；本资产包未验证任何型号）",
+    "temperature": "0.2–0.4",
+    "top_p": "0.9",
+    "max_tokens": "4096",
+    "response_format": "优先启用 JSON 输出/结构化输出；若 Dify 不支持，必须靠提示词约束并在后端做严格 Schema 校验。"
+  },
+  "version_policy": "仅调用已发布且已评估版本。运行账本记录实际配置的 workflow_version（建议格式 interview_v1@YYYY-MM-DD）。Dify UI 改动必须重新导出 DSL、diff、评审、升版本并重跑评估集。",
+  "failure_policy": "生成失败不影响确定性模板、手动编辑与投递；不得因“Dify 编排过”而信任输出。",
+  "data_boundary": {
+    "read": ["仅 inputs.resume 中 visible 且已确认的条目", "inputs.job 中已确认的要求与标题", "inputs.instruction"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "隐藏条目、未确认内容、联系方式、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回问题/弱点 JSON；不得写 confirmed 版本、不得修改匹配分数/状态"],
+    "retention": "不记录完整正文；账本只存 workflow 版本、耗时、错误码。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/career-studio-interview-v1.yml",
+    "status": "pending_import",
+    "note": "本文件为按 Dify 0.7.0 结构手写的导入模板，尚未在 Dify 导入/发布，也不是 Dify 导出件。导入发布后应重新导出覆盖，并把 status 改为 backfilled。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初版：FUT-12 面试准备；输入 resume/job/instruction，输出严格 JSON {questions:[{question,evidence_ids,star,need_fact}],weaknesses}；5–8 问，只引用输入事实，缺失留空 + need_fact=true，不预测结果；后端尚未接入。"
+    }
+  ]
+}

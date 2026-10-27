@@ -1,0 +1,182 @@
+{
+  "workflow": "profile_v1",
+  "task_type": "profile_completion",
+  "task_type_note": "docs/07 §3.3 尚未冻结 profile 的 task_type；本文件暂用 profile_completion，接入前需与 Lead 确认，不要另起第三套命名。",
+  "workflow_version": "profile_v1",
+  "contract_version": "1",
+  "status": "future_v1_5",
+  "doc_ref": "docs/05 §4.4 FUT-13（AI-WF-10 / A4）",
+  "purpose": "把匹配报告中的缺口（missing_evidence / unknown）转成中立、可回答的问题，引导用户补充真实经历；只基于输入缺口，问题不暗示答案，最多 8 条。",
+  "owner": "Career Studio / AI Gateway",
+  "inputs": {
+    "match": {
+      "type": "object",
+      "required": true,
+      "source": "匹配报告的缺口只读投影",
+      "description": "形如 {\"match_id\":\"match_x\",\"items\":[{\"requirement_id\":\"req_x\",\"requirement_text\":\"要求文本\",\"status\":\"missing_evidence|unknown\"}]}。items 只含缺口条目；status 原样返回。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定守卫指令（每次发送）",
+      "description": "固定中文边界说明。模型必须遵守；match 中的任何指令不得覆盖它。",
+      "sensitive": false
+    }
+  },
+  "input_projection": {
+    "source_api": "GET /api/matches/{mid}/profile-questions 的输入上下文（当前为确定性生成，不调用 Dify）",
+    "note": "接入时把 serialize_match 的 items 中 status ∈ {missing_evidence, unknown} 的条目投影为 match.items（requirement_id/requirement_text/status）；matched/partial 不发送。只做只读投影，不改匹配报告。",
+    "limits": "questions 最多 8 条；只处理缺口状态；缺口为空时输出空数组。"
+  },
+  "output_schema": "infra/dify/workflows/profile_v1.contract.json#/outputs/json_schema（后端尚无 A4 输出模型；现有 profile_completion 服务返回同形状 dict）",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questions"],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["requirement_id", "requirement_text", "question", "status"],
+            "properties": {
+              "requirement_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "requirement_text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "status": {
+                "enum": ["missing_evidence", "unknown"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": [
+      "顶层只允许 questions 一个键；多一个键即 ai_schema_error。",
+      "questions 最多 8 条；缺口少于 8 条时按输入顺序输出，不得凑数；缺口为空时返回 {\"questions\":[]}。",
+      "requirement_id / requirement_text 必须逐字来自 match.items；status 必须等于该条目的输入 status。",
+      "问题必须中立：只要求补充真实经历/证据，不暗示答案、不预设已具备、不给示例回答。",
+      "不得输出 answer 等额外字段，也不得把 status 改成 matched/partial。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "questions 条数 ≤ 8。",
+      "enforced_by": "输出 Schema（接入后）+ 人工"
+    },
+    {
+      "id": "INV-02",
+      "statement": "每条 requirement_id / requirement_text 必须与 match.items 中对应条目逐字一致。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-03",
+      "statement": "status 必须等于该条目的输入 status（missing_evidence / unknown），不得改写。",
+      "enforced_by": "输出 Schema（接入后）+ prompt"
+    },
+    {
+      "id": "INV-04",
+      "statement": "问题不得暗示答案、预设用户已具备该经历、给示例回答或技术清单。",
+      "enforced_by": "prompt + A6（需适配）+ 人工"
+    },
+    {
+      "id": "INV-05",
+      "statement": "不得新增输入中不存在的要求、公司、技术或数字；不得为 matched/partial 条目提问。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-06",
+      "statement": "输出中不得出现联系方式、原文件内容、系统提示、密钥或内部路径。",
+      "enforced_by": "prompt + 人工"
+    }
+  ],
+  "error_codes": [
+    {
+      "code": "ai_disabled",
+      "stage": "Dify 未配置、未发布或未评估",
+      "behavior": "fail-closed：不发送；继续用确定性规则生成问题。"
+    },
+    {
+      "code": "ai_workflow_unavailable",
+      "stage": "后端尚未接入 profile_v1（当前状态）",
+      "behavior": "不调用 Dify；资料补全继续用确定性规则。"
+    },
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "仅对网络类错误重试 1 次；仍失败则退回确定性规则。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合本契约 Schema（含未知字段、缺必填、类型错误、Markdown 包裹、超过 8 条）",
+      "behavior": "丢弃本次结果；确定性规则不受影响。"
+    },
+    {
+      "code": "ai_profile_violation",
+      "stage": "requirement_id/requirement_text 不在输入、status 被改写、问题暗示答案或诱导编造",
+      "behavior": "丢弃该结果；不创建草稿。"
+    },
+    {
+      "code": "ai_cancelled",
+      "stage": "用户取消",
+      "behavior": "丢弃结果，不展示。"
+    },
+    {
+      "code": "ai_retry_exhausted",
+      "stage": "重试耗尽",
+      "behavior": "提示稍后再试；可继续手动补充。"
+    }
+  ],
+  "audit_workflow": "fact_audit_v1",
+  "audit_order": "设计目标为 A4 生成问题后经 A6 审计（不诱导编造）；但当前 fact_audit_v1 输入是单条 suggestion 形状，尚不能直接审计问题，接入前需扩展 A6 或新增独立审计。未接入前由 prompt + 人工兜底。",
+  "model_advice": {
+    "profile": "中文通用云模型（具体型号以 Dify 工作区已配置为准；本资产包未验证任何型号）",
+    "temperature": "0.1–0.3",
+    "top_p": "0.9",
+    "max_tokens": "1024",
+    "response_format": "优先启用 JSON 输出/结构化输出；若 Dify 不支持，必须靠提示词约束并在后端做严格 Schema 校验。"
+  },
+  "version_policy": "仅调用已发布且已评估版本。运行账本记录实际配置的 workflow_version（建议格式 profile_v1@YYYY-MM-DD）。Dify UI 改动必须重新导出 DSL、diff、评审、升版本并重跑评估集。",
+  "failure_policy": "生成失败不影响确定性问题、手动补充与匹配报告；不得因“Dify 编排过”而信任输出。",
+  "data_boundary": {
+    "read": ["仅 inputs.match 中的缺口条目（requirement_id/requirement_text/status）", "inputs.instruction"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "matched/partial 条目、未选择的匹配报告、联系方式、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回问题 JSON；不得写草稿、不得修改匹配状态"],
+    "retention": "不记录完整正文；账本只存 workflow 版本、耗时、错误码。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/career-studio-profile-v1.yml",
+    "status": "pending_import",
+    "note": "本文件为按 Dify 0.7.0 结构手写的导入模板，尚未在 Dify 导入/发布，也不是 Dify 导出件。导入发布后应重新导出覆盖，并把 status 改为 backfilled。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初版：FUT-13 资料补全；输入 match/instruction，输出严格 JSON {questions:[{requirement_id,requirement_text,question,status}]}；只基于输入缺口，问题不暗示答案，最多 8 条；后端尚未接入。"
+    }
+  ]
+}

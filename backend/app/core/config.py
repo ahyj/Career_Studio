@@ -46,6 +46,20 @@ class Settings:
     dify_compare_version = os.getenv("DIFY_COMPARE_VERSION", "")
     dify_compare_published = os.getenv("DIFY_COMPARE_PUBLISHED", "false").lower() == "true"
     dify_compare_evaluated = os.getenv("DIFY_COMPARE_EVALUATED", "false").lower() == "true"
+    # V1.5 内容工作流：A10 求职信 / A9 面试准备 / A4 资料补全。
+    # 四个要素（Key/版本/已发布/已评估）齐全才尝试调用，否则走确定性 fallback。
+    dify_cover_api_key = os.getenv("DIFY_COVER_API_KEY", "")
+    dify_cover_version = os.getenv("DIFY_COVER_VERSION", "")
+    dify_cover_published = os.getenv("DIFY_COVER_PUBLISHED", "false").lower() == "true"
+    dify_cover_evaluated = os.getenv("DIFY_COVER_EVALUATED", "false").lower() == "true"
+    dify_interview_api_key = os.getenv("DIFY_INTERVIEW_API_KEY", "")
+    dify_interview_version = os.getenv("DIFY_INTERVIEW_VERSION", "")
+    dify_interview_published = os.getenv("DIFY_INTERVIEW_PUBLISHED", "false").lower() == "true"
+    dify_interview_evaluated = os.getenv("DIFY_INTERVIEW_EVALUATED", "false").lower() == "true"
+    dify_profile_api_key = os.getenv("DIFY_PROFILE_API_KEY", "")
+    dify_profile_version = os.getenv("DIFY_PROFILE_VERSION", "")
+    dify_profile_published = os.getenv("DIFY_PROFILE_PUBLISHED", "false").lower() == "true"
+    dify_profile_evaluated = os.getenv("DIFY_PROFILE_EVALUATED", "false").lower() == "true"
     # V1.1 认证：本地 HTTP 默认 Cookie Secure=false；部署 HTTPS 时置 true。
     auth_cookie_name = os.getenv("AUTH_COOKIE_NAME", "cs_session")
     auth_session_days = int(os.getenv("AUTH_SESSION_DAYS", "7"))

@@ -15,10 +15,17 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
+from app.core.config import settings
 from app.db.session import SessionLocal
+from app.integrations.dify import MockDifyClient
 from app.main import app
 from app.models import Application, InterviewPrep, Job, JobVersion, Resume, ResumeVersion
-from app.services.interview_preps import get_interview_prep, update_interview_prep
+from app.services.interview_preps import (
+    generate_interview_prep,
+    get_interview_prep,
+    serialize_interview_prep,
+    update_interview_prep,
+)
 
 client = TestClient(app)
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -285,3 +292,117 @@ def test_interview_preps_migration_upgrade_and_downgrade(tmp_path, monkeypatch):
 
     command.upgrade(config, "head")
     assert "interview_preps" in _tables(url)
+
+
+# ===== Dify 可选接入（A9 / interview_v1）=====
+
+def _configure_interview(monkeypatch):
+    """把 interview workflow 配成“已就绪”，用于测试已配置分支。"""
+    monkeypatch.setattr(settings, "dify_interview_api_key", "test-key-not-real")
+    monkeypatch.setattr(settings, "dify_interview_version", "interview-2026-10")
+    monkeypatch.setattr(settings, "dify_interview_published", True)
+    monkeypatch.setattr(settings, "dify_interview_evaluated", True)
+
+
+def _unconfigure_interview(monkeypatch):
+    """显式置空 interview workflow，保证“未配置”用例不依赖外部 shell。"""
+    monkeypatch.setattr(settings, "dify_interview_api_key", "")
+    monkeypatch.setattr(settings, "dify_interview_version", "")
+    monkeypatch.setattr(settings, "dify_interview_published", False)
+    monkeypatch.setattr(settings, "dify_interview_evaluated", False)
+
+
+class _FixedClient:
+    """返回固定输出的 client 替身，用来覆盖非法 Schema/伪造证据分支。"""
+
+    last_meta = {"model": "fake", "tokens": 0, "engine_run_id": "fake"}
+
+    def __init__(self, result):
+        self.result = result
+
+    def run(self, workflow, inputs):
+        return self.result
+
+
+def _generate_via_service(application_id: str, client) -> dict:
+    with SessionLocal() as session:
+        return serialize_interview_prep(generate_interview_prep(session, "local-owner", application_id, client=client))
+
+
+def test_interview_prep_uses_mock_dify_when_configured(monkeypatch):
+    """场景：interview 配置齐全 + Mock；预期用 AI 问题落库，证据 ID 真实且不标 fallback。"""
+    _configure_interview(monkeypatch)
+    resume, job, application = _sample_application()
+
+    body = _generate_via_service(application["id"], MockDifyClient())
+
+    assert body["status"] == "draft"
+    assert body["warnings"] == []
+    assert body["questions"] and all(question["question"].startswith("Mock 问题") for question in body["questions"])
+    allowed = {item["id"] for item in resume["items"]} | {item["id"] for item in job["requirements"]}
+    for question in body["questions"]:
+        assert set(question["evidence_ids"]) <= allowed
+        assert set(question["star"]) == {"situation", "task", "action", "result"}
+    with SessionLocal() as session:
+        stored = session.get(InterviewPrep, body["id"])
+        assert stored is not None and stored.status == "draft"
+        assert stored.questions == body["questions"]
+
+
+def test_interview_prep_rejects_fabricated_evidence_and_falls_back(monkeypatch):
+    """场景：AI 证据 ID 不在该投递版本；预期拒绝并回退模板，不落伪造证据。"""
+    _configure_interview(monkeypatch)
+    _resume, _job, application = _sample_application()
+    fake = _FixedClient({
+        "questions": [
+            {
+                "question": "伪造证据的问题。",
+                "evidence_ids": ["not-a-real-item"],
+                "star": {"situation": "", "task": "", "action": "", "result": ""},
+                "need_fact": True,
+            }
+        ],
+        "weaknesses": [],
+    })
+
+    body = _generate_via_service(application["id"], fake)
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert all("伪造证据的问题" != question["question"] for question in body["questions"])
+    assert 5 <= len(body["questions"]) <= 8
+
+
+def test_interview_prep_rejects_unknown_ai_field_and_falls_back(monkeypatch):
+    """场景：AI 输出多出未知字段；预期严格 Schema 拒绝并回退模板。"""
+    _configure_interview(monkeypatch)
+    _resume, _job, application = _sample_application()
+    fake = _FixedClient({
+        "questions": [
+            {
+                "question": "带额外字段的问题。",
+                "evidence_ids": [],
+                "star": {"situation": "", "task": "", "action": "", "result": ""},
+                "need_fact": True,
+                "answer_hint": "不该出现",
+            }
+        ],
+        "weaknesses": [],
+    })
+
+    body = _generate_via_service(application["id"], fake)
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert all("带额外字段的问题" != question["question"] for question in body["questions"])
+
+
+def test_interview_prep_unconfigured_keeps_deterministic_fallback(monkeypatch):
+    """场景：interview 未配置；预期完全不调 Dify，模板仍给 5–8 个问题。"""
+    _unconfigure_interview(monkeypatch)
+    _resume, _job, application = _sample_application()
+
+    body = _generate_via_service(application["id"], MockDifyClient())
+
+    assert body["warnings"] == ["ai_fallback"]
+    assert 5 <= len(body["questions"]) <= 8
+    assert all(not question["question"].startswith("Mock 问题") for question in body["questions"])
+    assert body["weaknesses"]

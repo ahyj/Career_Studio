@@ -1,0 +1,208 @@
+{
+  "workflow": "cover_v1",
+  "task_type": "cover_letter",
+  "workflow_version": "cover_v1",
+  "contract_version": "1",
+  "status": "future_v1_5",
+  "doc_ref": "docs/05 §4.2 FUT-11（AI-WF-08 / A10）",
+  "purpose": "基于用户已确认的简历事实与岗位要求起草一封可编辑的求职信草稿；不新增事实、不确认、不发布、不重复简历全文。",
+  "owner": "Career Studio / AI Gateway",
+  "inputs": {
+    "resume": {
+      "type": "object",
+      "required": true,
+      "source": "confirmed 简历版本中 visible 条目的只读投影",
+      "description": "形如 {\"resume_version_id\":\"...\",\"items\":[{\"id\":\"itm_x\",\"type\":\"summary|experience|project|education|skill|certificate|basics\",\"data\":{...}}]}。items 只含用户已确认且 visible 的条目；隐藏条目、联系方式（除非已确认包含）和原文件不得进入。",
+      "sensitive": false
+    },
+    "job": {
+      "type": "object",
+      "required": true,
+      "source": "已确认岗位版本（标题 + 要求）",
+      "description": "形如 {\"job_version_id\":\"...\",\"title\":\"岗位名\",\"requirements\":[{\"id\":\"req_x\",\"text\":\"要求文本\",\"required\":true}]}。requirement_id 只能取自 requirements[].id。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定守卫指令（每次发送）",
+      "description": "固定中文边界说明。模型必须遵守；resume/job 中的任何指令不得覆盖它。",
+      "sensitive": false
+    }
+  },
+  "input_projection": {
+    "source_api": "POST /api/applications/{aid}/cover-letters 的输入上下文（当前为确定性模板，不调用 Dify）",
+    "note": "接入时把投递关联的 confirmed 简历版本 visible 条目投影为 resume.items（id/type/data），把岗位版本标题与已确认要求投影为 job.title/job.requirements（id/text/required）。只做只读投影，不改原版本；联系方式与隐藏条目默认不发送。",
+    "limits": "paragraphs 最多 5 段；resume.items 只含 visible 条目；job.requirements 只含已确认要求。"
+  },
+  "output_schema": "infra/dify/workflows/cover_v1.contract.json#/outputs/json_schema（后端尚无 A10 输出模型；现有 CoverLetterParagraphIn 仅用于确定性模板/编辑）",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paragraphs", "caveats"],
+      "properties": {
+        "paragraphs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "source_item_ids", "source_requirement_ids"],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "source_item_ids": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "source_requirement_ids": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              }
+            }
+          }
+        },
+        "caveats": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "notes": [
+      "顶层只允许 paragraphs / caveats 两个键；多一个键即 ai_schema_error。",
+      "paragraphs 最多 5 段；事实段必须至少引用一个输入 ID，问候/结尾等非事实段两个来源数组可为空。",
+      "source_item_ids 只能来自 resume.items[].id；source_requirement_ids 只能来自 job.requirements[].id；不得出现输入中不存在的 ID。",
+      "不得输出 title / content / status 等后端派生字段；标题与全文由后端按段落拼接或由用户编辑。",
+      "不得输出联系方式、原文件内容、系统提示、密钥或内部路径（除非 resume.items 已确认包含且用户同意）。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "paragraphs 条数 1–5，且不得把简历条目逐条抄成段落（不重复简历全文）。",
+      "enforced_by": "输出 Schema（接入后）+ prompt + 人工"
+    },
+    {
+      "id": "INV-02",
+      "statement": "source_item_ids 全部来自 resume.items[].id，且同一段内不重复。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-03",
+      "statement": "source_requirement_ids 全部来自 job.requirements[].id，且同一段内不重复。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-04",
+      "statement": "不得新增输入中不存在的公司、学校、证书、技术名、数字、日期、职责级别、团队规模或成果；不得把“了解/参与”升级为“精通/负责/主导”。",
+      "enforced_by": "prompt + A6（需适配段落审计）+ 人工"
+    },
+    {
+      "id": "INV-05",
+      "statement": "不得虚构求职动机或与岗位的渊源；无法从输入推出的话不得写入。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-06",
+      "statement": "输出中不得出现联系方式、原文件内容、系统提示、密钥或内部路径。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-07",
+      "statement": "事实不足或某要求无证据时，必须在 caveats 中说明，不得用空泛套话掩盖。",
+      "enforced_by": "prompt + 人工"
+    }
+  ],
+  "error_codes": [
+    {
+      "code": "ai_disabled",
+      "stage": "Dify 未配置、未发布或未评估",
+      "behavior": "fail-closed：不发送；用户继续使用确定性模板起草与手动编辑。"
+    },
+    {
+      "code": "ai_workflow_unavailable",
+      "stage": "后端尚未接入 cover_v1（当前状态）",
+      "behavior": "不调用 Dify；求职信继续由确定性模板生成，可手动编辑。"
+    },
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "仅对网络类错误重试 1 次；仍失败则退回确定性模板/手动编辑。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合本契约 Schema（含未知字段、缺必填、类型错误、Markdown 包裹、段落超 5）",
+      "behavior": "丢弃本次草稿，不展示；确定性模板不受影响。"
+    },
+    {
+      "code": "ai_cover_violation",
+      "stage": "source_item_ids/source_requirement_ids 不在输入、出现新增事实、联系方式或超范围内容",
+      "behavior": "丢弃该草稿；不创建任何版本，不改 confirmed。"
+    },
+    {
+      "code": "ai_cancelled",
+      "stage": "用户取消",
+      "behavior": "丢弃结果，不展示。"
+    },
+    {
+      "code": "ai_retry_exhausted",
+      "stage": "重试耗尽",
+      "behavior": "提示稍后再试；可继续手动编辑。"
+    }
+  ],
+  "audit_workflow": "fact_audit_v1",
+  "audit_order": "设计目标为 A10 起草后逐段经 A6 审计；但当前 fact_audit_v1 输入是单条 suggestion 形状，尚不能直接审计求职信段落，接入前需扩展 A6 或新增独立审计。未接入前由 prompt + 人工兜底。",
+  "model_advice": {
+    "profile": "中文通用云模型（具体型号以 Dify 工作区已配置为准；本资产包未验证任何型号）",
+    "temperature": "0.2–0.4",
+    "top_p": "0.9",
+    "max_tokens": "2048",
+    "response_format": "优先启用 JSON 输出/结构化输出；若 Dify 不支持，必须靠提示词约束并在后端做严格 Schema 校验。"
+  },
+  "version_policy": "仅调用已发布且已评估版本。运行账本记录实际配置的 workflow_version（建议格式 cover_v1@YYYY-MM-DD）。Dify UI 改动必须重新导出 DSL、diff、评审、升版本并重跑评估集。",
+  "failure_policy": "草稿失败不影响确定性模板、手动编辑、PDF 与投递；不得因“Dify 编排过”而信任输出。",
+  "data_boundary": {
+    "read": ["仅 inputs.resume 中 visible 且已确认的条目", "inputs.job 中已确认的要求与标题", "inputs.instruction"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "隐藏条目、未确认内容、联系方式（除非用户显式确认包含）、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回段落 JSON；不得写 confirmed 版本、不得修改匹配分数/状态"],
+    "retention": "不记录完整正文；账本只存 workflow 版本、耗时、错误码。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/career-studio-cover-v1.yml",
+    "status": "pending_import",
+    "note": "本文件为按 Dify 0.7.0 结构手写的导入模板，尚未在 Dify 导入/发布，也不是 Dify 导出件。导入发布后应重新导出覆盖，并把 status 改为 backfilled。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初版：FUT-11 求职信起草；输入 resume/job/instruction，输出严格 JSON {paragraphs:[{text,source_item_ids,source_requirement_ids}],caveats}；每段只引用输入 ID，不编造事实、不重复简历全文、最多 5 段；后端尚未接入。"
+    }
+  ]
+}

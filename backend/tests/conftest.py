@@ -39,6 +39,12 @@ for _name in ("DIFY_BASE_URL", "DIFY_SUGGEST_API_KEY", "DIFY_SUGGEST_VERSION", "
     os.environ[_name] = ""
 for _name in ("DIFY_SUGGEST_PUBLISHED", "DIFY_SUGGEST_EVALUATED", "DIFY_AUDIT_PUBLISHED", "DIFY_AUDIT_EVALUATED"):
     os.environ[_name] = "false"
+# V1.5 内容工作流默认未配置：测试必须显式 monkeypatch，避免 shell/.env 里的真实
+# Key 让用例意外走 Dify 或发起网络请求。
+for _name in ("DIFY_COVER_API_KEY", "DIFY_COVER_VERSION", "DIFY_INTERVIEW_API_KEY", "DIFY_INTERVIEW_VERSION", "DIFY_PROFILE_API_KEY", "DIFY_PROFILE_VERSION"):
+    os.environ[_name] = ""
+for _name in ("DIFY_COVER_PUBLISHED", "DIFY_COVER_EVALUATED", "DIFY_INTERVIEW_PUBLISHED", "DIFY_INTERVIEW_EVALUATED", "DIFY_PROFILE_PUBLISHED", "DIFY_PROFILE_EVALUATED"):
+    os.environ[_name] = "false"
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 

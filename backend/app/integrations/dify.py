@@ -13,7 +13,14 @@ WORKFLOW_IDS = {
     "audit": "fact_audit_v1",
     "jd_extract": "jd_extract_v1",
     "compare": "compare_v1",
+    # V1.5 内容工作流：求职信 A10 / 面试准备 A9 / 资料补全 A4。
+    "cover": "cover_v1",
+    "interview": "interview_v1",
+    "profile": "profile_v1",
 }
+
+# 内容工作流 fallback 标记：Dify 未配置或失败时写入 warnings，前端据此提示。
+AI_FALLBACK = "ai_fallback"
 
 
 def resolve_workflow(workflow):
@@ -27,14 +34,33 @@ def workflow_config(workflow):
     """返回 workflow 的 (api_key, version, published, evaluated)；未登记返回 None。
 
     配置只来自环境变量（settings）；调用方不得把 Key 写回数据库或响应。
+    同时接受逻辑名（cover）与 workflow id（cover_v1），避免调用方各自记一套映射。
     """
+    workflow = resolve_workflow(workflow) or workflow
     return {
         "suggest_v1": (settings.dify_suggest_api_key, settings.dify_suggest_version, settings.dify_suggest_published, settings.dify_suggest_evaluated),
         "fact_audit_v1": (settings.dify_audit_api_key, settings.dify_audit_version, settings.dify_audit_published, settings.dify_audit_evaluated),
         # WF-02 目前没有调用方；先登记映射，接入 JD 提取时直接可用。
         "jd_extract_v1": (settings.dify_jd_extract_api_key, settings.dify_jd_extract_version, settings.dify_jd_extract_published, settings.dify_jd_extract_evaluated),
         "compare_v1": (settings.dify_compare_api_key, settings.dify_compare_version, settings.dify_compare_published, settings.dify_compare_evaluated),
+        "cover_v1": (settings.dify_cover_api_key, settings.dify_cover_version, settings.dify_cover_published, settings.dify_cover_evaluated),
+        "interview_v1": (settings.dify_interview_api_key, settings.dify_interview_version, settings.dify_interview_published, settings.dify_interview_evaluated),
+        "profile_v1": (settings.dify_profile_api_key, settings.dify_profile_version, settings.dify_profile_published, settings.dify_profile_evaluated),
     }.get(workflow)
+
+
+def workflow_configured(workflow):
+    """workflow 是否具备“Key + 版本 + 已发布 + 已评估”四要素。
+
+    内容类工作流（cover/interview/profile）用它判断是否尝试 Dify；缺任一要素
+    就走确定性 fallback，不能因为只配了 Key 就把用户请求发出去。
+    base_url 不在这里判断：真实 DifyClient 会在 run() 里再校验并抛 ai_disabled。
+    """
+    configured = workflow_config(workflow)
+    if configured is None:
+        return False
+    api_key, version, published, evaluated = configured
+    return bool(api_key and version and published and evaluated)
 
 
 class DifyError(Exception):
@@ -94,6 +120,13 @@ class DifyClient:
                 data["source"] = {"items": data["source"]}
             if isinstance(data.get("instruction"), str):
                 data["instruction"] = {"text": data["instruction"]}
+        elif workflow in {"cover_v1", "interview_v1", "profile_v1"}:
+            # A10/A9/A4 的 Start 变量同样只能声明 json_object：调用方按契约传数组时
+            # 在 HTTP 边界包成对象，避免 Dify 0.7 参数校验拒绝裸数组。
+            # instruction 在这三套 DSL 中是 paragraph（字符串），不能再包成 {"text"}。
+            for key in ("resume", "job", "match"):
+                if isinstance(data.get(key), list):
+                    data[key] = {"items": data[key]}
         # json_object 可选字段传 null 会被 Dify 参数校验拒绝；None 直接省略。
         return {key: value for key, value in data.items() if value is not None}
 
@@ -156,6 +189,13 @@ class DifyClient:
         return {"workflow": workflow}
 
 
+def _mock_items(value, key="items"):
+    """Mock 输入兼容“对象 + items”与裸数组两种形态，避免夹具因调用方包装方式不同而崩。"""
+    if isinstance(value, dict):
+        return value.get(key) or []
+    return value if isinstance(value, list) else []
+
+
 class MockDifyClient:
     """返回固定契约夹具；仅测试和本地演示可显式注入。
 
@@ -207,6 +247,65 @@ class MockDifyClient:
                 "priorities": [{"match_id": item["match_id"], "reason": "Mock 指标对比"} for item in items[:3]],
                 "caveats": ["Mock 输出，不是真实模型结论"],
             }
+        if workflow == "cover_v1":
+            # Mock 只引用真实传入的 ID，供严格 Schema 与来源校验链路复用。
+            resume_items = _mock_items(inputs.get("resume"))
+            requirements = _mock_items(inputs.get("job"), "requirements")
+            paragraphs = []
+            if resume_items:
+                paragraphs.append({
+                    "text": "Mock 求职信：这段基于已确认的简历事实。",
+                    "source_item_ids": [resume_items[0]["id"]],
+                    "source_requirement_ids": [],
+                })
+            if requirements:
+                paragraphs.append({
+                    "text": "Mock 求职信：这段回应岗位要求。",
+                    "source_item_ids": [],
+                    "source_requirement_ids": [requirements[0]["id"]],
+                })
+            if not paragraphs:
+                paragraphs.append({"text": "Mock 求职信：当前没有可引用的事实。", "source_item_ids": [], "source_requirement_ids": []})
+            return {"paragraphs": paragraphs, "caveats": ["Mock 输出，仅用于流程测试"]}
+        if workflow == "interview_v1":
+            resume_items = _mock_items(inputs.get("resume"))
+            requirements = _mock_items(inputs.get("job"), "requirements")
+            empty_star = {"situation": "", "task": "", "action": "", "result": ""}
+            questions = [
+                {
+                    "question": f"Mock 问题：请介绍条目「{item.get('type', '经历')}」中的真实经历。",
+                    "evidence_ids": [item["id"]],
+                    "star": empty_star,
+                    "need_fact": True,
+                }
+                for item in resume_items[:2]
+            ]
+            questions.extend(
+                {
+                    "question": f"Mock 问题：请准备能证明「{requirement.get('text', '该要求')}」的案例。",
+                    "evidence_ids": [requirement["id"]],
+                    "star": empty_star,
+                    "need_fact": True,
+                }
+                for requirement in requirements[:1]
+            )
+            if not questions:
+                questions.append({"question": "Mock 问题：请介绍一段真实经历。", "evidence_ids": [], "star": empty_star, "need_fact": True})
+            return {"questions": questions, "weaknesses": ["Mock 输出：需要补充真实细节。"]}
+        if workflow == "profile_v1":
+            # 只对缺口提问；requirement_text/status 原样取输入，避免 Mock 自己编事实。
+            items = _mock_items(inputs.get("match"))
+            questions = [
+                {
+                    "requirement_id": item["requirement_id"],
+                    "requirement_text": item["requirement_text"],
+                    "question": f"Mock 问题：请补充你在「{item['requirement_text']}」方面的真实经历或证据。",
+                    "status": item["status"],
+                }
+                for item in items
+                if item.get("status") in {"missing_evidence", "unknown"}
+            ]
+            return {"questions": questions}
         raise DifyError("ai_workflow_unavailable")
 
 

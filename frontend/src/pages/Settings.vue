@@ -15,13 +15,16 @@ type AiSettings = {
   suggest: Channel
   audit: Channel
   compare: Channel
+  cover: Channel
+  interview: Channel
+  profile: Channel
   note: string
 }
 type Meta = {
   name: string
   version: string
   user_mode: string
-  ai: { provider: string; deployment: string; source?: string; env_only?: boolean; base_url_host?: string; workflow_mapping?: Record<string, string>; suggest: Channel; audit: Channel; compare?: Channel }
+  ai: { provider: string; deployment: string; source?: string; env_only?: boolean; base_url_host?: string; workflow_mapping?: Record<string, string>; suggest: Channel; audit: Channel; compare?: Channel; cover?: Channel; interview?: Channel; profile?: Channel }
   privacy: Record<string, string>
   stack: string[]
 }
@@ -187,12 +190,18 @@ const channels = computed(() => {
       { key: 'suggest', name: '建议 workflow', data: ai.suggest },
       { key: 'audit', name: '审计 workflow', data: ai.audit },
       { key: 'compare', name: '对比摘要 workflow', data: ai.compare },
+      { key: 'cover', name: '求职信 workflow', data: ai.cover },
+      { key: 'interview', name: '面试准备 workflow', data: ai.interview },
+      { key: 'profile', name: '资料补全 workflow', data: ai.profile },
     ]
   }
   return [
     { key: 'suggest', name: '建议 workflow', data: meta.value?.ai.suggest },
     { key: 'audit', name: '审计 workflow', data: meta.value?.ai.audit },
     { key: 'compare', name: '对比摘要 workflow', data: meta.value?.ai.compare },
+    { key: 'cover', name: '求职信 workflow', data: meta.value?.ai.cover },
+    { key: 'interview', name: '面试准备 workflow', data: meta.value?.ai.interview },
+    { key: 'profile', name: '资料补全 workflow', data: meta.value?.ai.profile },
   ].filter((item): item is { key: string; name: string; data: Channel } => Boolean(item.data))
 })
 

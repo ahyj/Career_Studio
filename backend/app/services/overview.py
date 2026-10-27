@@ -113,6 +113,10 @@ def meta() -> dict:
                 "suggest": "suggest_v1",
                 "audit": "fact_audit_v1",
                 "jd_extract": "jd_extract_v1",
+                "compare": "compare_v1",
+                "cover": "cover_v1",
+                "interview": "interview_v1",
+                "profile": "profile_v1",
             },
             "suggest": {
                 "configured": bool(settings.dify_suggest_api_key),
@@ -137,8 +141,8 @@ def meta() -> dict:
     }
 
 
-# 设置页只展示这三类 AI 工作流；jd_extract 已登记但暂无设置页状态需求。
-_SETTINGS_WORKFLOWS = ("suggest", "audit", "compare")
+# 设置页展示 AI 工作流状态；jd_extract 已登记但暂无设置页状态需求。
+_SETTINGS_WORKFLOWS = ("suggest", "audit", "compare", "cover", "interview", "profile")
 
 
 def _workflow_status(workflow_id: str) -> dict:
@@ -168,6 +172,9 @@ def ai_settings() -> dict:
         "suggest": _workflow_status(WORKFLOW_IDS["suggest"]),
         "audit": _workflow_status(WORKFLOW_IDS["audit"]),
         "compare": _workflow_status(WORKFLOW_IDS["compare"]),
+        "cover": _workflow_status(WORKFLOW_IDS["cover"]),
+        "interview": _workflow_status(WORKFLOW_IDS["interview"]),
+        "profile": _workflow_status(WORKFLOW_IDS["profile"]),
         "note": "AI 配置只从环境变量读取；本接口只读，不提供写 Key 或 PATCH。",
     }
 
