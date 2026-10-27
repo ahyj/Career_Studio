@@ -843,6 +843,18 @@ def download_export_job(tid: str, session: Session = Depends(db), user: User = D
     return FileResponse(path, media_type="application/zip", filename="career-studio-export.zip")
 
 
+@router.post("/account/delete-jobs")
+def create_delete_job(payload: DeleteAccountIn, session: Session = Depends(db), user: User = Depends(current_user)):
+    """异步注销：入队前校验密码/确认文字；返回后前端应退出登录。"""
+    try:
+        account_service.verify_delete_credentials(user, payload.password, payload.confirm)
+    except ValueError as exc:
+        err(str(exc), 400)
+    task = Task(owner_id=user.id, kind="account_delete", payload={})
+    session.add(task); session.commit(); session.refresh(task)
+    return {"id": task.id, "kind": task.kind, "status": task.status}
+
+
 @router.delete("/account")
 def delete_account(payload: DeleteAccountIn, response: Response, session: Session = Depends(db), user: User = Depends(current_user)):
     """注销账号：校验密码与确认文字，删除全部业务数据/文件/会话/用户；失败整体回滚。"""

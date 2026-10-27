@@ -42,6 +42,22 @@ def run_once(client=None):
                     # 文档也停在 rendering；具体错误码保留可读原因，便于用户重试。
                     task.status = "failed"
                     task.error_code = str(error) if isinstance(error, ValueError) else "document_render_failed"
+        elif task.kind == "account_delete":
+            # 注销任务先保留自身：删除 owner 数据后仍要把任务置终态；owner 改成不可登录的占位值。
+            from app.models import User
+            from app.services.account import delete_account_queued
+            user = session.get(User, task.owner_id)
+            if user is None:
+                task.status = "failed"; task.error_code = "account_not_found"
+            else:
+                try:
+                    task.owner_id = f"deleted:{task.id}"
+                    session.flush()
+                    delete_account_queued(session, user, task.id)
+                    task.status = "succeeded"; task.result = {"status": "deleted"}
+                except Exception as error:
+                    task.status = "failed"
+                    task.error_code = str(error) if isinstance(error, ValueError) else "account_delete_failed"
         elif task.kind == "account_export":
             # 账号导出是长任务：生成 ZIP 后放独立 exports 目录，前端凭 task id 下载。
             from app.models import User
@@ -75,7 +91,9 @@ def run_once(client=None):
                     task.error_code = str(error) if isinstance(error, ValueError) else "OCR_FAILED"
         else: task.status="failed"; task.error_code="UNREGISTERED_TASK"
         # claim 已把状态置为 running；终态变化才写通知，避免重复提醒。
-        notify_terminal(session, task, previous_status="running")
+        # 注销任务不写通知：账号已删除，通知收件人不复存在。
+        if task.kind != "account_delete":
+            notify_terminal(session, task, previous_status="running")
         session.commit(); return True
 
 # 过期回收站清理不必每秒跑：60 秒一次足够，避免每个循环都扫三张表。

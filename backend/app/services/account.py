@@ -202,17 +202,15 @@ def _assert_cleared(db: Session, owner: str) -> None:
         raise ValueError("account_delete_failed")
 
 
-def delete_account(db: Session, user: User, password: str, confirm: str) -> None:
-    """注销账号：校验后按外键顺序删除全部业务数据、文件、会话与用户。
-
-    为什么先校验再进事务：密码/确认文字错误不应产生任何写入。
-    为什么删除顺序固定：applications 引用 documents/job/resume 版本，
-    documents 引用 files，match_items/ai_run_steps/ai_suggestions 是子表；
-    先子后父，SQLite 打开外键时也不会触发约束错误。
-    """
+def verify_delete_credentials(user: User, password: str, confirm: str) -> None:
+    """注销前校验；异步 job 入队与同步注销共用，错误不产生写入。"""
     if confirm != DELETE_CONFIRM_TEXT:
         raise ValueError("account_delete_confirm_mismatch")
     _verify_password(user, password)
+
+
+def _delete_account_rows(db: Session, user: User, preserve_task_id: str | None = None) -> list[str]:
+    """执行删除并返回需要清理的 storage_key；调用方负责校验与事务错误映射。"""
     owner = user.id
     storage_keys = [row.storage_key for row in db.query(File).filter_by(owner_id=owner).all()]
     try:
@@ -230,7 +228,6 @@ def delete_account(db: Session, user: User, password: str, confirm: str) -> None
         db.query(Document).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(FileText).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(File).filter_by(owner_id=owner).delete(synchronize_session=False)
-        # 恢复生成的版本自引用；先断开，避免同一 DELETE 内触发外键。
         db.query(ResumeVersion).filter_by(owner_id=owner).update({ResumeVersion.restored_from_id: None}, synchronize_session=False)
         db.query(ResumeItem).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(ResumeVersion).filter_by(owner_id=owner).delete(synchronize_session=False)
@@ -238,24 +235,23 @@ def delete_account(db: Session, user: User, password: str, confirm: str) -> None
         db.query(JobRequirement).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(JobVersion).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(Job).filter_by(owner_id=owner).delete(synchronize_session=False)
-        # 任务/运行重试链也是自引用，先断开再删。
-        db.query(Task).filter_by(owner_id=owner).update({Task.retry_of_id: None}, synchronize_session=False)
-        db.query(Task).filter_by(owner_id=owner).delete(synchronize_session=False)
+        # 异步注销要保留当前 job 行供 Worker 落终态；其余任务/重试链先断开再删。
+        db.query(Task).filter(Task.owner_id == owner).update({Task.retry_of_id: None}, synchronize_session=False)
+        task_query = db.query(Task).filter(Task.owner_id == owner)
+        if preserve_task_id:
+            task_query = task_query.filter(Task.id != preserve_task_id)
+        task_query.delete(synchronize_session=False)
         db.query(Notification).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(Workspace).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(UserSession).filter_by(user_id=owner).delete(synchronize_session=False)
         db.query(User).filter_by(id=owner).delete(synchronize_session=False)
-        # 审计：先把该账号历史事件的 owner 关联置空（保留 subject_id），再追加注销事件。
-        # 事件与删除同一事务提交：失败整体回滚，不会留下“已记成功但没删掉”的假事件。
         db.query(AuditEvent).filter_by(owner_id=owner).update({AuditEvent.owner_id: None}, synchronize_session=False)
         _audit(db, owner_id=None, subject_id=owner, action="account_delete", target_id=owner, meta={"files": len(storage_keys)})
         _assert_cleared(db, owner)
         db.commit()
     except Exception:
-        # 任一步失败整体回滚；对外只暴露固定错误码，不把数据库细节带给客户端。
         db.rollback()
         raise ValueError("account_delete_failed")
-    # 数据库已提交后清理磁盘；失败最多留下无主文件，不回滚已完成的注销。
     for key in storage_keys:
         try:
             path = storage_path(key)
@@ -263,3 +259,15 @@ def delete_account(db: Session, user: User, password: str, confirm: str) -> None
                 path.unlink()
         except (ValueError, OSError):
             pass
+    return storage_keys
+
+
+def delete_account(db: Session, user: User, password: str, confirm: str) -> None:
+    """同步注销：校验后按外键顺序删除全部业务数据、文件、会话与用户。"""
+    verify_delete_credentials(user, password, confirm)
+    _delete_account_rows(db, user)
+
+
+def delete_account_queued(db: Session, user: User, task_id: str) -> None:
+    """Worker 注销入口：密码已在入队时校验；保留当前任务行以便记录终态。"""
+    _delete_account_rows(db, user, preserve_task_id=task_id)
