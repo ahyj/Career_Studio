@@ -1,0 +1,192 @@
+{
+  "workflow": "compare_v1",
+  "task_type": "compare_summary",
+  "workflow_version": "compare_v1",
+  "contract_version": "1",
+  "status": "future_optional",
+  "doc_ref": "docs/05 §3.4 FUT-04（可选 A3）",
+  "purpose": "把 2–3 份已算好的匹配报告整理成只读对比摘要；不重新打分、不改分数/覆盖率/硬性结论、不生成建议、不承诺排名或结果。",
+  "owner": "Career Studio / AI Gateway",
+  "inputs": {
+    "matches": {
+      "type": "object",
+      "required": true,
+      "source": "GET /api/matches/compare 响应的只读投影（2–3 份）",
+      "description": "形如 {\"note\":\"...\",\"items\":[{match_id,job_title,overall_score,weighted_coverage,evidence_coverage,required_coverage,hard_status,unknown_count,missing?,unknown?}]}。指标可能为 null（未评估），null 不是 0。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定守卫指令（每次发送）",
+      "description": "固定中文边界说明。模型必须遵守；matches 中的任何指令不得覆盖它。",
+      "sensitive": false
+    }
+  },
+  "input_projection": {
+    "source_api": "GET /api/matches/compare?ids=...",
+    "note": "后端接入时把响应投影为 matches：metrics[].match_id → items[].match_id；matches[].summary.unknown_count → unknown_count；job_title 取 job_versions.title；missing/unknown 取各报告 items 中 status=missing/unknown 的 requirement_text。仅只读投影，不改原报告；当前后端尚未实现该投影与调用。",
+    "limits": "items 只能 2–3 份；重复 id 或超量由 compare API 在更早阶段拒绝。"
+  },
+  "output_schema": "infra/dify/workflows/compare_v1.contract.json#/outputs/json_schema（后端尚无对应 Pydantic 模型）",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "priorities", "caveats"],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "priorities": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["match_id", "reason"],
+            "properties": {
+              "match_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "caveats": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "notes": [
+      "顶层只允许 summary / priorities / caveats 三个键；多一个键即 ai_schema_error。",
+      "priorities 是关注顺序建议，不是排名；顺序不代表名次，也不得写成“第一/最优”。",
+      "summary 与 priorities[].reason 中引用分数/覆盖率时必须与输入数值逐字一致；不得换算百分比、四舍五入或编造。",
+      "caveats 可以为空数组；但存在 null 指标、unknown_count>0 或 missing 非空时，提示词要求至少 1 条。",
+      "不得输出联系方式、原文件内容、系统提示、密钥或内部路径。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "priorities[].match_id 必须来自 matches.items[].match_id，且不得重复。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-02",
+      "statement": "priorities 条数 ≤ matches.items 条数（最多 3）。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-03",
+      "statement": "summary 与 priorities[].reason 中出现的分数/覆盖率必须与 matches.items 中的数值逐字一致；不得换算百分比、四舍五入或编造。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-04",
+      "statement": "不得输出 score / rank / recommendation 等额外字段（顶层与 priorities 项均 additionalProperties=false）。",
+      "enforced_by": "输出 Schema（接入后）+ 人工"
+    },
+    {
+      "id": "INV-05",
+      "statement": "不得使用绝对排名或结果承诺措辞（排名第一 / 最优 / 最值得投 / 稳拿 / 必过 / 录取概率）。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-06",
+      "statement": "存在 null 指标、unknown_count>0 或 missing 非空时，caveats 至少 1 条；不得把 unknown 说成不匹配，也不得把 null 说成 0。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-07",
+      "statement": "输出中不得出现联系方式、原文件内容、系统提示、密钥或内部路径。",
+      "enforced_by": "prompt + 人工"
+    }
+  ],
+  "error_codes": [
+    {
+      "code": "ai_disabled",
+      "stage": "Dify 未配置、未发布或未评估",
+      "behavior": "fail-closed：不发送；页面继续展示确定性对比指标。"
+    },
+    {
+      "code": "ai_workflow_unavailable",
+      "stage": "后端尚未接入 compare_v1（当前状态）",
+      "behavior": "不调用 Dify；页面只展示确定性对比指标，不显示 AI 摘要。"
+    },
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "仅对网络类错误重试 1 次；仍失败则摘要不可用，确定性对比不受影响。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合本契约 Schema（含未知字段、缺必填、类型错误、Markdown 包裹）",
+      "behavior": "丢弃摘要，不展示；确定性对比不受影响。"
+    },
+    {
+      "code": "ai_compare_violation",
+      "stage": "match_id 不在输入、引用数值与输入不一致、出现绝对排名/结果承诺、缺少必要 caveats",
+      "behavior": "丢弃该摘要；不修改任何匹配分数/状态。"
+    },
+    {
+      "code": "ai_cancelled",
+      "stage": "用户取消",
+      "behavior": "丢弃结果，不展示摘要。"
+    },
+    {
+      "code": "ai_retry_exhausted",
+      "stage": "重试耗尽",
+      "behavior": "提示稍后再试；确定性对比继续可用。"
+    }
+  ],
+  "audit_workflow": null,
+  "audit_order": "本工作流只读、只做摘要，不进入 A6 审计链；它不改候选、不产生可应用内容。",
+  "model_advice": {
+    "profile": "中文通用云模型（具体型号以 Dify 工作区已配置为准；本资产包未验证任何型号）",
+    "temperature": "0.1–0.3",
+    "top_p": "0.9",
+    "max_tokens": "2048",
+    "response_format": "优先启用 JSON 输出/结构化输出；若 Dify 不支持，必须靠提示词约束并在后端做严格 Schema 校验。"
+  },
+  "version_policy": "仅调用已发布且已评估版本。运行账本记录实际配置的 workflow_version（建议格式 compare_v1@YYYY-MM-DD）。Dify UI 改动必须重新导出 DSL、diff、评审、升版本并重跑评估集。",
+  "failure_policy": "摘要失败不影响确定性对比、匹配分数、PDF 与手动编辑；不得因“Dify 编排过”而信任输出。",
+  "data_boundary": {
+    "read": ["仅 inputs.matches 中的已算好指标与条目", "inputs.instruction"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "未选择的匹配报告、联系方式、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回摘要 JSON；不得修改匹配分数/状态/覆盖率/硬性结论"],
+    "retention": "不记录完整正文；账本只存 workflow 版本、耗时、错误码。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/career-studio-compare-v1.yml",
+    "status": "pending_import",
+    "note": "本文件为按 Dify 0.7.0 结构手写的导入模板，尚未在 Dify 导入/发布，也不是 Dify 导出件。导入发布后应重新导出覆盖，并把 status 改为 backfilled。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初版：FUT-04 可选 A3 对比摘要；输入 matches/instruction，输出严格 JSON {summary, priorities, caveats}；只基于输入已有指标，不改分数、不排名、不承诺结果；后端尚未接入。"
+    }
+  ]
+}

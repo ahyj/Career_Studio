@@ -32,9 +32,14 @@ def _owned_job(db: Session, owner: str, job_id: str) -> Job:
     return job
 
 
-def _owned_version(db: Session, owner: str, version_id: str) -> JobVersion:
+def active_job_version(db: Session, owner: str, version_id: str) -> JobVersion:
+    """读取“父岗位未进回收站”的版本，父岗位软删除后版本一律等价不存在（404）。
+
+    为什么在服务层统一判定：版本级读取/更新/要求/确认/对比/抽取都可能被直接 URL
+    绕过 UI；错误码固定 job_version_not_found，不泄露存在性。
+    """
     version = db.query(JobVersion).filter_by(id=version_id, owner_id=owner).first()
-    if version is None:
+    if version is None or version.job.deleted_at is not None:
         raise ValueError("job_version_not_found")
     return version
 
@@ -54,7 +59,7 @@ def create_version(db: Session, owner: str, job_id: str, from_version_id: str) -
     source 记录“这条要求从哪来”，复制时改写会篡改历史来源。
     """
     job = _owned_job(db, owner, job_id)
-    source = _owned_version(db, owner, from_version_id)
+    source = active_job_version(db, owner, from_version_id)
     if source.job_id != job.id:
         raise ValueError("job_version_not_found")
     if db.query(JobVersion).filter_by(job_id=job.id, owner_id=owner, status="draft").first():
@@ -115,8 +120,8 @@ def diff_versions(db: Session, owner: str, left_id: str, right_id: str) -> dict:
     changed 只关心内容字段（weight/required/source_quote/source）；position 变化只代表
     排序，不当作内容差异，避免拖动顺序就产生大量噪音。无变化时数组保持空数组。
     """
-    left = _owned_version(db, owner, left_id)
-    right = _owned_version(db, owner, right_id)
+    left = active_job_version(db, owner, left_id)
+    right = active_job_version(db, owner, right_id)
     left_map = {_requirement_key(row): row for row in left.requirements}
     right_map = {_requirement_key(row): row for row in right.requirements}
     added = [_requirement_payload(row) for key, row in right_map.items() if key not in left_map]

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import JobVersion, Match, ResumeItem, ResumeVersion
 from app.services.matching import serialize_match
+from app.services.resumes import active_resume_version
 
 COMPARE_NOTE = "只读对比，不改变原匹配结果"
 
@@ -52,10 +53,8 @@ def diff_resume_versions(db: Session, owner: str, left_id: str, right_id: str) -
     所有条目判成“全删全增”。所以先按 id 对齐，剩下未对齐的再按 (item_type, position)
     配对视为“修改”；仍配不上的才是新增/删除。changed 带 before/after 完整条目。
     """
-    left = db.query(ResumeVersion).filter_by(id=left_id, owner_id=owner).first()
-    right = db.query(ResumeVersion).filter_by(id=right_id, owner_id=owner).first()
-    if left is None or right is None:
-        raise ValueError("resume_version_not_found")
+    left = active_resume_version(db, owner, left_id)
+    right = active_resume_version(db, owner, right_id)
     left_map = {item.id: item for item in left.items}
     right_map = {item.id: item for item in right.items}
     added, removed, changed = [], [], []

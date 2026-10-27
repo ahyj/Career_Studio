@@ -8,15 +8,16 @@ from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.api.auth_deps import current_owner, current_user
 from app.core.config import settings
-from app.models import AIRun, Application, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion, User, Notification
+from app.models import AIRun, Application, Document, File, FileText, Resume, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion, User, Notification
 from app.models.entities import now
-from app.schemas.file import FileOut, TextOut
+from app.schemas.file import FileOut, TextOut, TextUpdateIn
 from app.schemas.auth import ChangePasswordIn, DeleteAccountIn, LoginIn, RegisterIn, UserOut
 from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
+from app.schemas.compare_summary import CompareSummaryIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
 from app.services import account as account_service
@@ -24,7 +25,8 @@ from app.services import notifications as notification_service
 from app.services import recycle as recycle_service
 from app.services.storage import storage_path
 from app.services.compare import compare_matches, diff_resume_versions, render_match_markdown
-from app.services.job_versions import create_version as create_job_version, diff_versions, list_versions
+from app.services.compare_summary import summarize_comparison
+from app.services.job_versions import active_job_version, create_version as create_job_version, diff_versions, list_versions
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
@@ -35,6 +37,13 @@ from app.services.render import render_preview
 from app.services.overview import meta as app_meta, overview as app_overview
 router=APIRouter()
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
+
+# 版本级接口统一错误映射：父简历/岗位进回收站后一律 404（不泄露存在性），
+# 其余业务错误仍 400；revision_conflict 等特例由调用方单独映射。
+_VERSION_NOT_FOUND={"version_not_found","resume_version_not_found","job_version_not_found"}
+def err_version(exc):
+    code=str(exc)
+    err(code, 404 if code in _VERSION_NOT_FOUND else 400)
 
 # ---- V1.1 认证（FUT-02）：公开注册/登录；会话 Cookie HttpOnly、SameSite=Lax。 ----
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -173,8 +182,15 @@ def extract_file(session, row, task):
         path=storage_path(row.storage_key); raw=path.read_bytes()
         if row.filename.lower().endswith(".md"): text=raw.decode("utf-8")
         elif row.filename.lower().endswith(".pdf"):
-            from pypdf import PdfReader
-            text="\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+            # 原生 PDF 用 pymupdf 按版面排序提取，避免 pypdf 在多栏/模板上出现内容顺序错乱；
+            # 失败再退回 pypdf，保证老环境仍可提取。
+            try:
+                import pymupdf
+                with pymupdf.open(str(path)) as document:
+                    text="\n".join(page.get_text("text", sort=True) for page in document)
+            except Exception:
+                from pypdf import PdfReader
+                text="\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
         else:
             from docx import Document
             text="\n".join(p.text for p in Document(str(path)).paragraphs)
@@ -210,6 +226,15 @@ def file_text(fid:str, kind: str | None = None, session:Session=Depends(db), own
     if kind: query = query.filter(FileText.kind == kind)
     row=query.order_by(FileText.created_at.desc()).first()
     if not row: err("text_not_found",404)
+    return row
+
+@router.put("/files/{fid}/text", response_model=TextOut)
+def update_file_text(fid: str, payload: TextUpdateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """保存用户校正后的 OCR 文本；只追加新 FileText，不覆盖原识别记录，便于追溯。"""
+    file_row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if file_row is None: err("file_not_found", 404)
+    row = FileText(file_id=fid, owner_id=owner, text=payload.text, status="succeeded", kind="ocr", warnings=[])
+    session.add(row); session.commit(); session.refresh(row)
     return row
 
 @router.delete("/files/{fid}")
@@ -290,8 +315,8 @@ def preview(vid:str, session:Session=Depends(db), owner: str = Depends(current_o
     Step 5 会把这里替换成统一模板渲染（Jinja2 + PDF），届时转义由模板负责，
     本函数里的 html.escape 只是止血，不是最终渲染器。
     """
-    v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
-    if not v: err("version_not_found",404)
+    try: v=active_resume_version(session,owner,vid)
+    except ValueError as exc: err_version(exc)
     # data 是 JSON dict，先用 str() 变成可读文本再转义；可见条目过滤行为保持不变。
     items="".join(f"<section><h3>{escape(i.item_type,quote=True)}</h3><pre>{escape(str(i.data),quote=True)}</pre></section>" for i in v.items if i.visible)
     return f"<!doctype html><html><body><main><h1>{escape(v.title,quote=True)}</h1>{items}</main></body></html>"
@@ -306,21 +331,21 @@ def resume_version_diff(vid: str, other_id: str, session: Session = Depends(db),
 @router.put("/resume-versions/{vid}/items", response_model=VersionOut)
 def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db), owner: str = Depends(current_owner)):
     """保存草稿条目：revision 不匹配返回 409，confirmed 版本保持 400 不可变。"""
-    v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
-    if not v: err("version_not_found",404)
+    try: v=active_resume_version(session,owner,vid)
+    except ValueError as exc: err_version(exc)
     try:return save_items(session,owner,v,payload.revision,payload.items)
     # 只有并发冲突映射 409；其余业务 ValueError（如 confirmed_version_immutable）仍是 400。
     except ValueError as e: err(str(e), 409 if str(e)=="revision_conflict" else 400)
 @router.post("/resume-versions/{vid}/confirm", response_model=VersionOut)
 def confirm_route(vid:str,session:Session=Depends(db), owner: str = Depends(current_owner)):
-    v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
-    if not v: err("version_not_found",404)
+    try: v=active_resume_version(session,owner,vid)
+    except ValueError as exc: err_version(exc)
     try:return confirm(session,v)
     except ValueError as e: err(str(e))
 @router.post("/resume-versions/{vid}/restore", response_model=VersionOut)
 def restore_route(vid:str,session:Session=Depends(db), owner: str = Depends(current_owner)):
-    v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
-    if not v: err("version_not_found",404)
+    try: v=active_resume_version(session,owner,vid)
+    except ValueError as exc: err_version(exc)
     return restore(session,owner,v)
 
 @router.post("/jobs")
@@ -386,14 +411,14 @@ def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(d
     try:
         version = update_job_version(session, owner, vid, payload.title, payload.jd_text)
     except ValueError as exc:
-        err(str(exc))
+        err_version(exc)
     return {"id": version.id, "title": version.title, "jd_text": version.jd_text, "status": version.status}
 
 @router.put("/job-versions/{vid}/requirements")
 def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """仅在 JD 版本仍为草稿时替换岗位要求。"""
-    version = session.query(JobVersion).filter_by(id=vid, owner_id=owner).first()
-    if not version: err("job_version_not_found", 404)
+    try: version = active_job_version(session, owner, vid)
+    except ValueError as exc: err_version(exc)
     if version.status == "confirmed": err("confirmed_job_immutable")
     if any(r.weight < 1 or not r.text.strip() for r in payload.requirements): err("invalid_requirement")
     version.requirements.clear()
@@ -408,8 +433,8 @@ def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = De
 @router.post("/job-versions/{vid}/confirm")
 def confirm_job(vid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """锁定非空要求列表，保证后续匹配使用已审核输入。"""
-    version = session.query(JobVersion).filter_by(id=vid, owner_id=owner).first()
-    if not version: err("job_version_not_found", 404)
+    try: version = active_job_version(session, owner, vid)
+    except ValueError as exc: err_version(exc)
     if not version.requirements: err("job_has_no_requirements")
     version.status = "confirmed"; version.confirmed_at = now(); session.commit()
     return {"id": version.id, "status": version.status}
@@ -420,7 +445,7 @@ def extract_requirements_route(vid: str, session: Session = Depends(db), owner: 
     try:
         output, workflow_version = extract_jd_requirements(session, owner, vid)
     except ValueError as exc:
-        err(str(exc))
+        err_version(exc)
     except Exception as exc:  # DifyError 的 code 用于前端提示，不返回模型正文
         err(getattr(exc, "code", "ai_provider_error"))
     return {
@@ -444,7 +469,7 @@ def match(payload: MatchCreate, session: Session = Depends(db), owner: str = Dep
     try:
         result = create_match(session, owner, payload.resume_version_id, payload.job_version_id)
     except ValueError as exc:
-        err(str(exc))
+        err_version(exc)
     return serialize_match(session, result)
 
 @router.get("/matches")
@@ -459,6 +484,17 @@ def compare_match_reports(ids: str = "", session: Session = Depends(db), owner: 
         return compare_matches(session, owner, ids.split(","))
     except ValueError as exc:
         err(str(exc), 404 if str(exc) == "match_not_found" else 400)
+
+@router.post("/matches/compare-summary")
+def compare_summary_route(payload: CompareSummaryIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-04 可选 AI 摘要：只读对比文字，不改分数/报告；未配置时 fail-closed。"""
+    try:
+        summary, workflow_version = summarize_comparison(session, owner, payload.ids)
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) == "match_not_found" else 400)
+    except Exception as exc:
+        err(getattr(exc, "code", "ai_provider_error"))
+    return {**summary.model_dump(), "workflow_version": workflow_version}
 
 @router.get("/matches/{mid}/export.md")
 def export_match_markdown(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -480,7 +516,7 @@ def match_report(mid: str, session: Session = Depends(db), owner: str = Depends(
 def create_preparation(version_id: str, payload: PreparationIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建发送前快照；未勾选确认时只保存，不允许运行。"""
     try: return prepare(session, owner, version_id, payload.item_ids, payload.confirmed, payload.match_id, payload.include_contact)
-    except ValueError as exc: err(str(exc))
+    except ValueError as exc: err_version(exc)
 
 @router.post("/ai/runs")
 def create_ai_run(payload: RunCreateIn, request: Request, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -540,7 +576,7 @@ def decide_suggestion(sid: str, payload: DecisionIn, session: Session = Depends(
 def apply_ai(payload: ApplyIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """只创建新 draft，不覆盖基础版本或 confirmed 版本。"""
     try: return apply_suggestions(session, owner, payload.version_id, payload.suggestion_ids)
-    except ValueError as exc: err(str(exc))
+    except ValueError as exc: err_version(exc)
 
 # ===== Step 5 文档渲染 =====
 
@@ -560,7 +596,7 @@ def create_resume_document(vid: str, payload: DocumentCreateIn, session: Session
         session.commit()
         session.refresh(document)
         return document
-    except ValueError as exc: err(str(exc))
+    except ValueError as exc: err_version(exc)
 
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -604,7 +640,7 @@ def preview_pdf(vid: str, template_version_id: str | None = None, font_size: flo
         options["line_height"] = line_height
     try:
         data, pages = render_preview(session, owner, vid, template_version_id, options)
-    except ValueError as exc: err(str(exc))
+    except ValueError as exc: err_version(exc)
     return Response(
         content=data,
         media_type="application/pdf",

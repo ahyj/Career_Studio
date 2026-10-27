@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models import Document, ResumeVersion, Template, TemplateVersion
+from app.services.resumes import active_resume_version
 
 
 def _text(value) -> str:
@@ -127,11 +128,7 @@ def create_document(db: Session, owner: str, version_id: str, template_version_i
     校验顺序：归属/存在 → confirmed → 模板已发布。先校验再落库，避免为非法
     请求留下孤儿 documents 行；draft 版本永远不能生成 PDF。
     """
-    version = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner).first()
-    if version is None:
-        raise ValueError("version_not_found")
-    if version.resume.deleted_at is not None:
-        raise ValueError("resume_deleted")
+    version = active_resume_version(db, owner, version_id)
     if version.status != "confirmed":
         raise ValueError("confirmed_version_required")
     template_version = db.query(TemplateVersion).filter_by(id=template_version_id).first()

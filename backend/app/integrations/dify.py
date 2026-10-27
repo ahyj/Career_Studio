@@ -73,6 +73,7 @@ class DifyClient:
             "fact_audit_v1": (settings.dify_audit_api_key, settings.dify_audit_version, settings.dify_audit_published, settings.dify_audit_evaluated),
             # WF-02 目前没有调用方；先登记映射，接入 JD 提取时直接可用。
             "jd_extract_v1": (settings.dify_jd_extract_api_key, settings.dify_jd_extract_version, settings.dify_jd_extract_published, settings.dify_jd_extract_evaluated),
+            "compare_v1": (settings.dify_compare_api_key, settings.dify_compare_version, settings.dify_compare_published, settings.dify_compare_evaluated),
         }
         configured = workflow_config.get(workflow)
         if configured is None:
@@ -148,6 +149,13 @@ class MockDifyClient:
                 ],
                 "ambiguities": [],
                 "warnings": ["Mock 提取结果，仅用于流程测试"],
+            }
+        if workflow == "compare_v1":
+            items = (inputs.get("matches") or {}).get("items") or []
+            return {
+                "summary": "Mock 对比摘要：仅用于流程测试，不构成排名。",
+                "priorities": [{"match_id": item["match_id"], "reason": "Mock 指标对比"} for item in items[:3]],
+                "caveats": ["Mock 输出，不是真实模型结论"],
             }
         raise DifyError("ai_workflow_unavailable")
 

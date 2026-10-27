@@ -136,16 +136,16 @@ def test_purge_resume_cascades_derived_matches():
 
 
 def test_deleted_objects_cannot_be_used_for_new_work():
-    """场景：简历进回收站后新建匹配/文档/投递/AI 准备；预期全部 400，恢复后匹配可用。"""
+    """场景：简历进回收站后新建匹配/文档/投递/AI 准备；版本级接口 404，投递 400，恢复后匹配可用。"""
     resume_id, resume_version_id = _confirmed_resume("不可用简历")
     _, job_version_id = _confirmed_job("可用岗位")
     assert client.delete(f"/api/resumes/{resume_id}").status_code == 200
 
-    assert client.post("/api/matches", json={"resume_version_id": resume_version_id, "job_version_id": job_version_id}).status_code == 400
+    assert client.post("/api/matches", json={"resume_version_id": resume_version_id, "job_version_id": job_version_id}).status_code == 404
     assert client.post(
         f"/api/resume-versions/{resume_version_id}/documents",
         json={"template_version_id": CLASSIC_TEMPLATE_ID},
-    ).status_code == 400
+    ).status_code == 404
     assert client.post(
         "/api/applications",
         json={"job_version_id": job_version_id, "resume_version_id": resume_version_id},
@@ -155,7 +155,7 @@ def test_deleted_objects_cannot_be_used_for_new_work():
         params={"version_id": resume_version_id},
         json={"item_ids": [], "confirmed": True},
     )
-    assert preparation.status_code == 400
+    assert preparation.status_code == 404
 
     assert client.post(f"/api/recycle-bin/resume/{resume_id}/restore").status_code == 200
     assert client.post("/api/matches", json={"resume_version_id": resume_version_id, "job_version_id": job_version_id}).status_code == 200

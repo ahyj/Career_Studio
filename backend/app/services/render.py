@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models import Document, File, ResumeVersion, TemplateVersion
 from app.services.documents import project_resume
+from app.services.resumes import active_resume_version
 
 # HTML 大小上限：模板 + 简历数据都应远小于该值；超过直接拒绝，避免渲染进程被拖垮。
 MAX_HTML_BYTES = 2 * 1024 * 1024
@@ -181,11 +182,7 @@ def render_document(db: Session, document: Document) -> Document:
 
 def render_preview(db: Session, owner: str, version_id: str, template_version_id: str, options: dict | None = None) -> tuple[bytes, int]:
     """预览：复用同一模板/投影/渲染器，但不写 documents/files，不产生历史记录。"""
-    version = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner).first()
-    if version is None:
-        raise ValueError("version_not_found")
-    if version.resume.deleted_at is not None:
-        raise ValueError("resume_deleted")
+    version = active_resume_version(db, owner, version_id)
     if version.status != "confirmed":
         raise ValueError("confirmed_version_required")
     template_version = db.query(TemplateVersion).filter_by(id=template_version_id).first()

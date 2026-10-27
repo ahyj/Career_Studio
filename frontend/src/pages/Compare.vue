@@ -85,6 +85,9 @@ const compareState = ref<'idle' | 'loading' | 'error' | 'success'>('idle')
 const compareError = ref('')
 const compareNote = ref('')
 const compared = ref<MatchReport[]>([])
+const aiSummary = ref<{ summary: string; priorities?: Array<{ match_id: string; reason: string }>; caveats?: string[] } | null>(null)
+const aiLoading = ref(false)
+const aiError = ref('')
 
 const resumeLeftId = ref('')
 const resumeRightId = ref('')
@@ -250,6 +253,32 @@ async function runCompare() {
   }
 }
 
+/** 可选 A3：只读摘要；后端 ai_disabled 时显示“未配置”，不影响确定性对比。 */
+async function runAiSummary() {
+  if (selectedIds.value.length < 2 || selectedIds.value.length > 3 || aiLoading.value) return
+  aiLoading.value = true
+  aiError.value = ''
+  aiSummary.value = null
+  try {
+    const response = await fetch('/api/matches/compare-summary', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: selectedIds.value }),
+    })
+    if (!response.ok) throw new Error(await apiError(response, 'AI 摘要生成失败'))
+    const body = await response.json()
+    aiSummary.value = {
+      summary: typeof body?.summary === 'string' ? body.summary : '',
+      priorities: Array.isArray(body?.priorities) ? body.priorities : [],
+      caveats: Array.isArray(body?.caveats) ? body.caveats : [],
+    }
+  } catch (cause) {
+    aiError.value = cause instanceof Error ? cause.message : 'AI 摘要生成失败'
+  } finally {
+    aiLoading.value = false
+  }
+}
+
 function resetResumeDiff() {
   resumeDiffState.value = 'idle'
   resumeDiffError.value = ''
@@ -372,6 +401,15 @@ onMounted(load)
               <template #default="{ row }">{{ row.values[index] }}</template>
             </el-table-column>
           </el-table>
+          <div class="ai-summary">
+            <div class="ai-head"><p class="kicker">OPTIONAL · A3</p><el-button size="small" :loading="aiLoading" :disabled="selectedIds.length < 2 || selectedIds.length > 3" @click="runAiSummary">生成 AI 对比摘要</el-button></div>
+            <p v-if="aiError" class="ai-error">{{ aiError }}</p>
+            <template v-if="aiSummary">
+              <p>{{ aiSummary.summary }}</p>
+              <ol v-if="aiSummary.priorities?.length"><li v-for="item in aiSummary.priorities" :key="item.match_id"><strong>{{ item.match_id }}</strong>：{{ item.reason }}</li></ol>
+              <ul v-if="aiSummary.caveats?.length"><li v-for="item in aiSummary.caveats" :key="item">{{ item }}</li></ul>
+            </template>
+          </div>
         </section>
 
         <section class="panel result">
@@ -507,6 +545,9 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .export-link { color: #28664f; font-size: 12.5px; white-space: nowrap; }
 .export-link:focus-visible { outline: 3px solid #9fbfae; outline-offset: 2px; }
 .compare-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
+.ai-summary { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e7ede8; color: #40564a; font-size: 13px; line-height: 1.6; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ai-error { color: #8e302d; margin: 8px 0 0; }
 .result-error { margin-bottom: 18px; }
 .note { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eef6f1; color: #1f5a42; font-size: 12.5px; line-height: 1.5; }
 .metric-table { width: 100%; }

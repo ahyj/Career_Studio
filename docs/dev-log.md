@@ -312,3 +312,12 @@
 - 验证：pytest **188 passed**；前端 tsc/vitest 26/build 通过；PG `0013`；Edge 资料库/设置/文档页无错误。
 - 待办：用户提供真实中文简历 OCR 样本并做校正验收；云端 Dify 复验；PDF 字体逐字回归/第三模板可选。
 - E2E 已适配 V1.1 认证：临时库注册 e2e-admin 并登录后跑 5 条流程，`ALL PASS: 5/5`。
+
+## V1.1 增强：严格回收站、第三模板、AI 摘要、OCR 验收（2026-10-27）
+
+- 回收站版本级严格拦截：父简历/岗位软删除后 preview/items/confirm/restore/documents/diff/AI/匹配等统一 404；恢复可用；新增 strict 测试。
+- 第三模板 0014“技术紧凑版”（compact，固定 UUID），API 3 套、迁移 3→2→3、真实 PDF 1–2 页测试通过；PG 已到 0014。
+- AI 对比摘要：Dify compare_v1 DSL/prompt/spec/contract/eval 资产；后端 `/matches/compare-summary` + `DIFY_COMPARE_*` + Mock；前端按钮/展示；未导入发布，真实 Dify 未验。
+- OCR 三份用户样本验收：均为原生文本 PDF（非扫描），准确率约 97.7%/98.2%/100%；发现 c0m、电话邮箱粘连、`_` 噪声；阈值 0.8 + 模式告警；新增 OCR 校正保存（PUT text）。
+- 验证：pytest **198 passed**；前端 tsc/vitest 26/build 通过；未提交前先记录。
+- 遗留：真实扫描/拍照样本；compare workflow 导入/发布/Key；admin 登录冒烟与 `.env` 初始密码不一致，未擅自重置。

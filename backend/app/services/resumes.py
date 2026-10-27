@@ -8,6 +8,15 @@ def create_resume(db: Session, owner: str, title: str):
 def get_resume(db, owner, rid):
     """读取未删除的简历；回收站对象对读取方等价于不存在。"""
     return db.query(Resume).filter(Resume.id == rid, Resume.owner_id == owner, Resume.deleted_at.is_(None)).first()
+def active_resume_version(db, owner, vid):
+    """读取“父简历未进回收站”的版本，父简历软删除后版本一律等价不存在。
+
+    为什么在服务层统一判定：版本级读取/编辑/预览/派生创建都可能被直接 URL 绕过 UI，
+    放在这里比每个路由各写一遍更难漏；错误码固定 version_not_found，不泄露存在性。
+    """
+    v = db.query(ResumeVersion).filter_by(id=vid, owner_id=owner).first()
+    if v is None or v.resume.deleted_at is not None: raise ValueError("version_not_found")
+    return v
 def save_items(db, owner, version, revision: int, items: list[ItemIn]):
     """整体替换草稿条目，并用 revision 做乐观锁。
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElMessage, ElMessageBox, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElInput, ElMessage, ElMessageBox, ElSkeleton, ElTag } from 'element-plus'
 
 /** 资料库：上传 md/docx/pdf，查看提取状态与文本；正文不直接进列表响应。 */
 type FileRow = {
@@ -24,7 +24,10 @@ const dialogVisible = ref(false)
 const dialogTitle = ref('')
 const dialogText = ref('')
 const dialogLoading = ref(false)
-const dialogWarnings = ref<Array<{ text?: string; page?: number; score?: number }>>([])
+const dialogWarnings = ref<Array<{ text?: string; page?: number; score?: number; reason?: string }>>([])
+const dialogKind = ref('')
+const dialogSaving = ref(false)
+const dialogFileId = ref('')
 const tasks = ref<TaskRow[]>([])
 const taskDrawer = ref(false)
 
@@ -91,6 +94,7 @@ function onPick(event: Event) {
 
 async function viewText(row: FileRow, kind: string = '') {
   dialogTitle.value = row.filename
+  dialogFileId.value = row.id
   dialogText.value = ''
   dialogWarnings.value = []
   dialogVisible.value = true
@@ -101,10 +105,32 @@ async function viewText(row: FileRow, kind: string = '') {
     const body = await response.json()
     dialogText.value = body.text || '（没有提取到文本）'
     dialogWarnings.value = Array.isArray(body.warnings) ? body.warnings : []
+    dialogKind.value = typeof body.kind === 'string' ? body.kind : ''
   } catch (cause) {
     dialogText.value = cause instanceof Error ? cause.message : '读取失败'
   } finally {
     dialogLoading.value = false
+  }
+}
+
+/** 保存人工校正后的 OCR 文本；追加新版本，不覆盖原始识别记录。 */
+async function saveOcrText() {
+  if (!dialogKind.value || dialogSaving.value) return
+  dialogSaving.value = true
+  try {
+    const response = await fetch(`/api/files/${dialogFileId.value}/text`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: dialogText.value }),
+    })
+    if (!response.ok) throw new Error(await message(response, '校正文本保存失败'))
+    dialogWarnings.value = []
+    ElMessage.success('校正文本已保存')
+    await load()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '校正文本保存失败'
+  } finally {
+    dialogSaving.value = false
   }
 }
 
@@ -235,8 +261,14 @@ onMounted(() => {
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(760px, 92vw)">
       <el-skeleton v-if="dialogLoading" :rows="6" animated />
       <template v-else>
-        <el-alert v-if="dialogWarnings.length" type="warning" :closable="false" show-icon :title="`有 ${dialogWarnings.length} 行低置信度，请校正`" class="ocr-warning" />
-        <pre class="text-body">{{ dialogText }}</pre>
+        <el-alert v-if="dialogKind === 'ocr'" type="warning" :closable="false" show-icon title="OCR 结果仅供参考，请逐字校正后再用于简历" class="ocr-warning" />
+        <el-alert v-if="dialogWarnings.length" type="warning" :closable="false" show-icon :title="`有 ${dialogWarnings.length} 行需要重点校对`" class="ocr-warning" />
+        <el-input v-if="dialogKind === 'ocr'" v-model="dialogText" type="textarea" :rows="18" class="ocr-textarea" />
+        <pre v-else class="text-body">{{ dialogText }}</pre>
+      </template>
+      <template #footer>
+        <el-button @click="dialogVisible = false">关闭</el-button>
+        <el-button v-if="dialogKind === 'ocr' && !dialogLoading" type="primary" :loading="dialogSaving" @click="saveOcrText">保存校正</el-button>
       </template>
     </el-dialog>
 
@@ -284,5 +316,6 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .file-main small { color: #7a8a80; font-size: 12px; }
 .text-body { margin: 0; max-height: 60vh; overflow: auto; padding: 14px; border-radius: 6px; background: #f6f8f6; color: #2d3e34; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
 .ocr-warning { margin-bottom: 10px; }
+.ocr-textarea :deep(.el-textarea__inner) { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
 @media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } .file-actions { grid-column: 2 / -1; justify-self: end; } }
 </style>

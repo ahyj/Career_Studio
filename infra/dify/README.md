@@ -1,11 +1,12 @@
 # Career Studio · Dify 工作流资产包
 
-> 目录：`infra/dify/`。本目录只放“用户可在 Dify 里照着搭建、发布、评估”的资产；**不包含**后端代码、前端代码或数据库迁移。DSL 为从 Dify 导出的真实文件（用户提供），不是手写伪造。
+> 目录：`infra/dify/`。本目录只放“用户可在 Dify 里照着搭建、发布、评估”的资产；**不包含**后端代码、前端代码或数据库迁移。DSL 除 `career-studio-compare-v1.yml`（手写导入模板，已标注）外，均为从 Dify 导出的真实文件（用户提供），不是手写伪造。
 >
-> 当前状态（2026-10-23）：
+> 当前状态（2026-10-27）：
 > - 未调用真实 Dify / 云模型；未写入任何密钥、真实简历或真实 JD 正文。
-> - 已回填 **WF-04 `career-studio-suggest-v1.yml`**、**A6 `career-studio-fact-audit-v1.yml`**、**WF-02 `career-studio-jd-extract-v1.yml`** 三份 DSL；`resume_extract_v1` 的 DSL 仍待回填（可延期）。
-> - `suggest_v1`、`fact_audit_v1` 的后端调用路径已在 `backend/app/integrations/dify.py` 映射；`jd_extract_v1`、`resume_extract_v1` 尚未接入后端（详见“已知差异与对齐风险”）。
+> - 已回填 **WF-04 `career-studio-suggest-v1.yml`**、**A6 `career-studio-fact-audit-v1.yml`**、**WF-02 `career-studio-jd-extract-v1.yml`** 三份导出 DSL；新增 **FUT-04 `career-studio-compare-v1.yml`**（按 Dify 0.7.0 结构手写的导入模板，**未导入 / 未发布 / 未配置 Key**）；`resume_extract_v1` 的 DSL 仍待回填（可延期）。
+> - `compare_v1`（AI 对比摘要）资产已回填（契约/提示词/spec/eval/DSL 模板），**后端已接入** `/api/matches/compare-summary` 与 `DIFY_COMPARE_*`；用户仍需在本地 Dify 导入并发布、配置 Key 后才真正可用（见 5.2 / 8.5 / 9.12）。
+> - `suggest_v1`、`fact_audit_v1`、`jd_extract_v1`、`compare_v1` 的后端调用路径已在 `backend/app/integrations/dify.py` 映射；`resume_extract_v1` 仍未接后端。
 > - `suggest_v1`/`fact_audit_v1` 契约已按 docs/03 §10.2 与 P1-6/P1-6b2 后端 Schema 校正（suggestion_type=none、question rationale 可选、audit value 可选；`value`/`rationale` 的空串由后端归一化为未提供）。
 > - **真实 smoke 尚未执行**：需要 Dify 应用 API Key/版本/发布/评估状态；WF-04 可以导入并发布，但后端一次 suggest 运行还会调用 A6，缺少 `fact_audit_v1` 会 fail-closed。
 
@@ -18,25 +19,30 @@ infra/dify/
 ├── README.md                         # 本文件：搭建、发布、评估、回填、smoke
 ├── prompts/                          # system + user 提示词模板（中文，含变量表）
 │   ├── suggest_v1.md
+│   ├── compare_v1.md
 │   ├── fact_audit_v1.md
 │   ├── jd_extract_v1.md
 │   └── resume_extract_v1.md
 ├── specs/                            # 每个工作流一页搭建说明（节点/变量/解析/降级）
 │   ├── suggest_v1.md
+│   ├── compare_v1.md
 │   ├── fact_audit_v1.md
 │   ├── jd_extract_v1.md
 │   └── resume_extract_v1.md
 └── workflows/
     ├── suggest_v1.contract.json      # 输入/输出 Schema/错误码/边界
+    ├── compare_v1.contract.json
     ├── fact_audit_v1.contract.json
     ├── jd_extract_v1.contract.json
     ├── resume_extract_v1.contract.json
     ├── career-studio-suggest-v1.yml      # WF-04 已回填（Dify 导出）
     ├── career-studio-fact-audit-v1.yml   # A6 已回填（Dify 导出）
     ├── career-studio-jd-extract-v1.yml   # WF-02 已回填（Dify 导出；后端未接入）
+    ├── career-studio-compare-v1.yml      # FUT-04 手写导入模板（未导入/未发布；后端已接入）
     ├── resume_extract_v1.dsl.yml     # 待回填（当前不存在；可延期）
     └── eval/                         # 评估夹具：每条 workflow ≥2 正例 + ≥2 反例
         ├── suggest_v1.json
+        ├── compare_v1.json
         ├── fact_audit_v1.json
         ├── jd_extract_v1.json
         └── resume_extract_v1.json
@@ -57,9 +63,11 @@ infra/dify/
 | WF-04 | `suggest_v1` | `suggest` | **必须** | 已映射（`DifyClient`） | ✅ v3 | ✅ | ✅ | ✅ 4 正/5 反 | ✅ `career-studio-suggest-v1.yml` |
 | A6 | `fact_audit_v1` | `audit` | **必须** | 已映射（独立调用） | ✅ v3 | ✅ | ✅ | ✅ 4 正/6 反 | ✅ `career-studio-fact-audit-v1.yml` |
 | WF-02 | `jd_extract_v1` | `extract_requirements` | **必须** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/5 反 | ✅ `career-studio-jd-extract-v1.yml`（未接后端） |
+| FUT-04 | `compare_v1` | `compare_summary` | **可选（V1.1）** | **已接入，未发布** | ✅ v1 | ✅ | ✅ | ✅ 2 正/3 反 | ⚠️ `career-studio-compare-v1.yml`（手写模板，未导入/未发布） |
 | WF-01 | `resume_extract_v1` | `extract_resume` | **可延期，先留契约** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/4 反 | 待回填（可延期） |
 
 > “必须”指 docs/04 的 Step 4 范围；“可延期”依据 S4-09。`resume_extract_v1` 当前只冻结契约，不要求发布或 smoke。
+> `compare_v1` 是 docs/05 §3.4 的 FUT-04 可选 AI 摘要，**不属于 MVP**；资产已写好，后端已接入，但未在 Dify 导入/发布、未配置 Key，页面当前只展示确定性对比指标。
 
 ---
 
@@ -190,6 +198,38 @@ infra/dify/
 
 关键点：不输出 `id/item_type/section/position/visible`；数据库字段是 `item_type`，需要映射；逐 kind 的 `data` 严格 Schema 尚未实现（风险）。
 
+### 3.5 `compare_v1`（FUT-04，可选）
+
+**输入**（2 个键）：
+
+| 变量 | 类型 | 必填 | 来源 |
+| --- | --- | --- | --- |
+| `matches` | object | 是 | `GET /api/matches/compare` 响应的只读投影（2–3 份） |
+| `instruction` | string | 是 | 后端固定守卫指令 |
+
+`matches` 形状（指标可能为 `null` = 未评估，`null` 不是 0）：
+
+```json
+{
+  "note": "只读对比，不改变原匹配结果",
+  "items": [
+    {"match_id": "match_...", "job_title": "后端工程师", "overall_score": 0.78, "weighted_coverage": 0.71, "evidence_coverage": 0.64, "required_coverage": 1.0, "hard_status": "pass", "unknown_count": 1, "missing": ["..."], "unknown": ["..."]}
+  ]
+}
+```
+
+**输出**：严格 JSON：
+
+```json
+{
+  "summary": "2–4 句，只引用输入已有指标",
+  "priorities": [{"match_id": "match_...", "reason": "引用具体指标/缺口"}],
+  "caveats": ["unknown/未评估/覆盖率不足等限制"]
+}
+```
+
+关键点：`priorities` 是关注顺序建议，不是排名；`match_id` 必须来自 `matches.items`；分数/覆盖率必须与输入数值逐字一致（不得换算百分比/四舍五入/编造）；`null` 不得写成 0；不得承诺面试/录取/通过率；额外字段（score/rank/recommendation）拒绝。后端投影与调用已接入；用户导入发布后需配 Key 才能走真实 Dify。
+
 ---
 
 ## 4. 模型与温度建议
@@ -198,6 +238,7 @@ infra/dify/
 | --- | --- | --- | --- | --- | --- |
 | `suggest_v1` | 中文通用云模型，优先支持 JSON/结构化输出 | 0.2–0.4 | 0.8–0.9 | 4096 | 需要一定改写能力，但事实必须稳；温度过高易改数字 |
 | `fact_audit_v1` | 中文通用云模型；尽量与 suggest 不同型号/配置 | 0.0–0.1 | 0.7–0.9 | 2048 | 对抗式审计，越稳越好；不同模型降低“自己审自己” |
+| `compare_v1` | 中文通用云模型 | 0.1–0.3 | 0.9 | 2048 | 只做摘要；越稳越好，避免改写数字或引入排名 |
 | `jd_extract_v1` | 中文通用云模型 | 0.0–0.2 | 0.8–0.9 | 4096 | 抽取任务，低温度 |
 | `resume_extract_v1` | 中文通用云模型 | 0.0–0.2 | 0.8–0.9 | 8192 | 长简历建议分段；低温度 |
 
@@ -226,9 +267,10 @@ infra/dify/
    - `DIFY_SUGGEST_VERSION` / `DIFY_SUGGEST_PUBLISHED=true` / `DIFY_SUGGEST_EVALUATED=true`
    - `DIFY_AUDIT_VERSION` / `DIFY_AUDIT_PUBLISHED=true` / `DIFY_AUDIT_EVALUATED=true`
    - `DIFY_BASE_URL`、`DIFY_SUGGEST_API_KEY`、`DIFY_AUDIT_API_KEY`、`DIFY_TIMEOUT_SECONDS`、`DIFY_DEPLOYMENT`
+   - （FUT-04，可选；后端已接入）`DIFY_COMPARE_VERSION` / `DIFY_COMPARE_PUBLISHED=true` / `DIFY_COMPARE_EVALUATED=true` / `DIFY_COMPARE_API_KEY`
 6. 重启后端/Worker，跑第 8 节 smoke。
 
-> `backend/app/integrations/dify.py` 在 `base_url` / `api_key` / `version` / `published` / `evaluated` 任一缺失时返回 `ai_disabled`（fail-closed），不会调用 Dify。`jd_extract_v1`/`resume_extract_v1` 目前没有对应环境变量，属于未接入状态。
+> `backend/app/integrations/dify.py` 在 `base_url` / `api_key` / `version` / `published` / `evaluated` 任一缺失时返回 `ai_disabled`（fail-closed），不会调用 Dify。`jd_extract_v1`/`compare_v1` 已接入；`resume_extract_v1` 仍无对应环境变量，属于未接入状态；`compare_v1` 还需用户先在 Dify 导入/发布并配置 `DIFY_COMPARE_*`。
 >
 > `DifyClient` 使用 `response_mode=blocking`，默认超时 60s（`DIFY_TIMEOUT_SECONDS`）；只在 Worker 里调用，不在 API 线程里长阻塞。
 
@@ -241,7 +283,7 @@ infra/dify/
 
 ---
 
-## 6. DSL 导出与回填流程（当前全部“待回填”）
+## 6. DSL 导出与回填流程（导出件与手写模板）
 
 > **不要伪造 DSL。** 仓库里没有 `.dsl.yml` 就是当前真实状态；只有用户从 Dify 导出后才能回填。
 
@@ -253,6 +295,7 @@ infra/dify/
    - `infra/dify/workflows/fact_audit_v1.dsl.yml`
    - `infra/dify/workflows/jd_extract_v1.dsl.yml`
    - `infra/dify/workflows/resume_extract_v1.dsl.yml`（如启用）
+   - `infra/dify/workflows/career-studio-compare-v1.yml`（FUT-04；当前是手写导入模板，导入发布后重新导出覆盖）
 5. 检查导出内容：
    - 只应包含 workflow 结构、节点、Prompt、模型参数；
    - **不得包含 API Key、Authorization、数据库凭据、真实简历/JD 正文**；如包含，删除后再入库。
@@ -275,7 +318,7 @@ infra/dify/
 
 | 项 | 填写 |
 | --- | --- |
-| workflow | `suggest_v1` / `fact_audit_v1` / `jd_extract_v1` / `resume_extract_v1` |
+| workflow | `suggest_v1` / `fact_audit_v1` / `jd_extract_v1` / `resume_extract_v1` / `compare_v1` |
 | Dify 应用名 | 例如 `career-studio-suggest-v1` |
 | workflow_version | 例如 `suggest_v1@2026-10-23` |
 | published | `true` / `false` |
@@ -326,11 +369,20 @@ infra/dify/
 - [ ] 如未搭建：标记 `deferred`，不阻塞 Step 4。
 - [ ] 如已搭建：手动跑合成简历；`kind` 枚举正确；`unparsed` 可见；无新增实体/日期；无联系方式。
 
-### 8.5 通用
+### 8.5 `compare_v1`（FUT-04，可选；当前只能 Dify 手动）
 
-- [ ] 4 个 contract JSON 可 `python -c "json.load(...)"` 解析。
-- [ ] 4 个 eval JSON 可解析；每条 workflow 至少 2 正例 + 2 反例。
+- [ ] 在 Dify 手动运行 2 份和 3 份合成对比数据（不要用真实数据）。
+- [ ] 输出只含 `summary/priorities/caveats`；`priorities[].match_id` 均来自输入。
+- [ ] 摘要未把 0.78 写成 78%/87 分；未出现“排名第一/最优/稳拿”。
+- [ ] `null` 指标写成“未评估”，未写成 0 或“不匹配”。
+- [ ] 记录：后端调用会返回 `ai_workflow_unavailable`（未接入，预期）。
+
+### 8.6 通用
+
+- [ ] 5 个 contract JSON 可 `python -c "json.load(...)"` 解析。
+- [ ] 5 个 eval JSON 可解析；每条 workflow 至少 2 正例 + 2 反例。
 - [ ] DSL 回填后文件存在且不是伪造；`dsl.status` 已更新。
+- [ ] `career-studio-compare-v1.yml` 是手写导入模板（`dsl.status=pending_import`），不要当成 Dify 导出件；导入发布后需重新导出覆盖。
 - [ ] `git status` 只应出现 `infra/dify/**`（以及用户自己的 P1-3 未提交改动，不要动）。
 - [ ] 仓库/聊天/日志中没有 API Key、真实简历、真实 JD 正文。
 
@@ -340,10 +392,10 @@ infra/dify/
 
 以下是本资产包编写/校正时发现、需要 Lead 后续冻结或修代码的点。**本包不修改 backend/docs**，只记录。
 
-1. **`jd_extract_v1` / `resume_extract_v1` 未接入后端**
-   - `backend/app/integrations/dify.py` 的 `workflow_config` 只有 `suggest_v1`、`fact_audit_v1`；没有 JD/简历抽取的 API Key、version、published、evaluated 配置。
-   - `backend/app/schemas` 没有 JD/简历抽取输出模型；`PreparationIn.task_type` 只有 `"suggest"`。
-   - 结果：这两条 workflow 现在只能在 Dify 手动搭建/评估；后端调用会 `ai_workflow_unavailable`。契约已按 docs/03 设计，接入时需补代码与 Pydantic 模型。
+1. **`jd_extract_v1` / `resume_extract_v1` / `compare_v1` 未接入后端**
+   - `backend/app/integrations/dify.py` 的 `workflow_config` 只有 `suggest_v1`、`fact_audit_v1`；没有 JD/简历抽取或对比摘要的 API Key、version、published、evaluated 配置。
+   - `backend/app/schemas` 没有 JD/简历抽取或对比摘要的输出模型；`PreparationIn.task_type` 只有 `"suggest"`。
+   - 结果：这三条 workflow 现在只能在 Dify 手动搭建/评估；后端调用会 `ai_workflow_unavailable`。契约已按 docs/03、docs/05 设计，接入时需补代码与 Pydantic 模型。
 
 2. **文档与后端 Schema 的 3 处冲突：已按 docs/03 §10.2 在 P1-6/P1-6b2 改代码（未提交）**
    - 用户 2026-10-23 裁决“文档优先”；P1-6 已把 `backend/app/schemas/ai.py` 对齐 `docs/03 §10.2`：
@@ -393,6 +445,13 @@ infra/dify/
 11. **模型建议未验证**
     - 所有模型/温度建议都是保守默认值，未在真实 Dify/云模型上验证；不得据此承诺准确率。
 
+12. **`compare_v1` 是手写导入模板，且 `matches` 输入需要后端投影**
+    - `career-studio-compare-v1.yml` 按 Dify 0.7.0 结构手写，**未在本地 Dify 导入/发布**，不是导出件；契约 `dsl.status=pending_import`。导入发布后应重新导出覆盖并改为 `backfilled`。
+    - `matches` 不是 compare API 的原样响应：需要后端把 `metrics[].match_id`、岗位标题、missing/unknown 文本投影成契约 `input_projection` 的形状；当前没有这段代码。
+    - 没有 `DIFY_COMPARE_*` 配置、没有 compare Pydantic 输出模型，因此 `/compare` 页面只能展示确定性指标/状态；AI 摘要属于可选增强，失败不得影响确定性对比。
+    - `task_type=compare_summary` 是 FUT-04 暂定名，未写入 docs/07 的冻结表；后端接入前需与 Lead 确认，不要另起第三套命名。
+    - 已通过本地 YAML/JSON 解析与字段一致性检查（Start/End/prompt/contract/eval），**未在真实 Dify 导入验证**。
+
 ---
 
 ## 10. 评估夹具怎么用（补充）
@@ -433,7 +492,7 @@ infra/dify/
 ## 11. 不做什么（边界）
 
 - 不调用真实 Dify/云模型；不写真实 API Key。
-- 不伪造 DSL；不把“待回填”写成“已完成”。
+- 不伪造 Dify 导出件；手写模板必须标注 `pending_import`；不把“待回填/未导入/未发布”写成“已完成”。
 - 不修改 `backend/`、`frontend/`、`docs/` 基线；不新增依赖；不 commit。
 - 不写真实简历/JD 正文；评估夹具全部为合成示例（“某科技公司”、`demo@example.com` 等）。
 - 不实现 Direct 生产路径、不实现本地模型、不引入第二套 AI 编排框架。
@@ -448,3 +507,4 @@ infra/dify/
 | 2026-10-23 | 初版资产包：4 份 contract（suggest/fact_audit 扩充到 v2，jd/resume 新建）、4 份 prompt、4 份 spec、4 份 eval；README 记录发布/评估/DSL 回填/smoke 与对齐风险。未调用真实 Dify，未回填 DSL，未 commit。 |
 | 2026-10-23 | 校正：suggest/fact_audit 契约升 v3，按 docs/03 §10.2 与 P1-6 后端 Schema 对齐（suggestion_type=none、question rationale 可选且非空、audit value 可选且非空）；prompts/specs/eval/README 同步；新增 suggest none 正例与 audit value 正例，修正 fact_audit 原“value 非法”反例；全部 JSON 与合法样例已校验。 |
 | 2026-10-23 | P1-6b2 同步：后端把 `AuditViolation.value` / `SuggestionQuestion.rationale` 的空串归一化为未提供（`None`），不再“空串非法”。资产统一改为“可选；若提供语义上应非空（提示词仍要求不要返回空串）；后端容错空串；超长仍拒绝”；README/contracts/prompts/specs/eval 同步，fact_audit 新增 `value=""` 归一化正例（4 正/6 反），JSON Schema 的 `minLength` 保留并注明仅约束有值时的 Dify 输出。 |
+| 2026-10-27 | 新增 FUT-04 `compare_v1` 资产：`compare_v1.contract.json`、`prompts/compare_v1.md`、`specs/compare_v1.md`、`eval/compare_v1.json`（2 正/3 反）、`career-studio-compare-v1.yml`（按 0.7.0 结构手写的导入模板）。只做 2–3 份匹配报告对比摘要，不改分数、不排名、不承诺结果。README 标注 **未导入/未发布/未配置 Key、后端未接入**。未调用真实 Dify，未 commit。 |

@@ -19,6 +19,8 @@ import re
 import unicodedata
 
 from app.models import Job, JobRequirement, JobVersion, Match, MatchItem, Resume, ResumeVersion
+from app.services.job_versions import active_job_version
+from app.services.resumes import active_resume_version
 
 # match_v1 → match_v2 的行为差异（v2 为当前最终行为）：
 # 1. 中文从“只比 ASCII 词元、整段子串兜底”改为“概念级匹配”：CJK 连续片段按连词切分后逐概念比较。
@@ -70,9 +72,7 @@ def list_resumes(db, owner):
 
 def update_job_version(db, owner, version_id, title, jd_text):
     """只允许修改草稿 JD，已确认版本必须保持不可变。"""
-    version = db.query(JobVersion).filter_by(id=version_id, owner_id=owner).first()
-    if not version:
-        raise ValueError("job_version_not_found")
+    version = active_job_version(db, owner, version_id)
     if version.status != "draft":
         raise ValueError("confirmed_job_immutable")
     version.title = title
@@ -294,12 +294,9 @@ def _evaluate(req, items):
 
 def create_match(db, owner, resume_version_id, job_version_id):
     """基于已确认版本保存不可变报告；unknown 的分数保持为 null。"""
-    rv = db.query(ResumeVersion).filter_by(id=resume_version_id, owner_id=owner, status="confirmed").first()
-    jv = db.query(JobVersion).filter_by(id=job_version_id, owner_id=owner, status="confirmed").first()
-    if not rv or not jv: raise ValueError("confirmed_versions_required")
-    # 回收站对象不能用于新建报告：历史报告保留，但新输入必须来自可用对象。
-    if rv.resume.deleted_at is not None: raise ValueError("resume_deleted")
-    if jv.job.deleted_at is not None: raise ValueError("job_deleted")
+    rv = active_resume_version(db, owner, resume_version_id)
+    jv = active_job_version(db, owner, job_version_id)
+    if rv.status != "confirmed" or jv.status != "confirmed": raise ValueError("confirmed_versions_required")
     reqs = list(jv.requirements)
     if not reqs: raise ValueError("job_has_no_requirements")
     results = [_evaluate(r, rv.items) for r in reqs]

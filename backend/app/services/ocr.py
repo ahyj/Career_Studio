@@ -5,8 +5,15 @@ RapidOCR 是确定性 OCR 服务，不作为“智能体”；结果存 file_tex
 """
 from __future__ import annotations
 
+import re
 import tempfile
 from pathlib import Path
+
+# 低于该分数就提示人工校对；真实样本里高置信度错字也存在，另有模式规则兜底。
+LOW_CONFIDENCE = 0.8
+_EMAIL_TYPO = re.compile(r"[\w.+-]+@[\w.-]+\.(c0m|0rg|corn)\b", re.IGNORECASE)
+_MERGED_CONTACT = re.compile(r"\d{11,}\s*\d{11,}@")
+_NOISE = re.compile(r"^[\s_\-—.。·•|/\\]+$")
 
 # RapidOCR 首次初始化会加载本地 onnx 模型；延迟到真正 OCR 时才 import，避免应用启动变慢。
 _engine = None
@@ -20,19 +27,41 @@ def _get_engine():
     return _engine
 
 
+def _pattern_warnings(texts: list[str], scores: list[float]) -> list[dict]:
+    """分数抓不到的确定性疑点：邮箱 o/0 混淆、电话+邮箱粘连、纯符号噪声行。"""
+    warnings = []
+    for text, score in zip(texts, scores):
+        stripped = (text or "").strip()
+        reason = None
+        if not stripped or (len(stripped) <= 3 and _NOISE.match(stripped)):
+            reason = "noise"
+        elif _EMAIL_TYPO.search(stripped):
+            reason = "email_typo"
+        elif _MERGED_CONTACT.search(stripped):
+            reason = "merged_contact"
+        if reason:
+            warnings.append({"text": text, "score": round(score, 4), "reason": reason})
+    return warnings
+
+
 def _ocr_image(path: str) -> tuple[list[str], list[dict]]:
     result = _get_engine()(path)
     texts = list(getattr(result, "txts", None) or [])
     scores = list(getattr(result, "scores", None) or [])
+    values = []
     warnings = []
     for text, score in zip(texts, scores):
         try:
             value = float(score)
         except (TypeError, ValueError):
             value = 0.0
-        if value < 0.6:
-            warnings.append({"text": text, "score": round(value, 4)})
-    return texts, warnings
+        values.append(value)
+        if value < LOW_CONFIDENCE:
+            warnings.append({"text": text, "score": round(value, 4), "reason": "low_confidence"})
+    # 同一行可能既低分又命中模式，按文本去重，避免 UI 重复提示。
+    seen = {item["text"] for item in warnings}
+    warnings.extend(item for item in _pattern_warnings(texts, values) if item["text"] not in seen)
+    return texts, warnings[:50]
 
 
 def ocr_file(path: Path, filename: str, max_pages: int = 50) -> tuple[str, list[dict], int]:

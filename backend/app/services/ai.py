@@ -10,9 +10,11 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.integrations.dify import DifyError, MockDifyClient, configured_client
-from app.models import AIPreparation, AIRun, AIRunStep, AISuggestion, JobVersion, Match, ResumeItem, ResumeVersion, Task
+from app.models import AIPreparation, AIRun, AIRunStep, AISuggestion, Match, ResumeItem, ResumeVersion, Task
 from app.models.entities import now
 from app.schemas.ai import AuditOutput, SuggestionOutput
+from app.services.job_versions import active_job_version
+from app.services.resumes import active_resume_version
 
 SUGGEST_WORKFLOW = "suggest_v1"
 AUDIT_WORKFLOW = "fact_audit_v1"
@@ -160,12 +162,9 @@ def _guard(candidate, source):
 
 def prepare(db, owner, version_id, item_ids, confirmed, match_id=None, include_contact=False):
     """创建不可变 A0 快照；未确认快照只能预览，不能进入运行。"""
-    version = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner, status="confirmed").first()
-    if not version:
+    version = active_resume_version(db, owner, version_id)
+    if version.status != "confirmed":
         raise ValueError("confirmed_version_required")
-    # 回收站里的简历不能进入 AI 准备快照，避免把已删除内容再发送给外部服务。
-    if version.resume.deleted_at is not None:
-        raise ValueError("resume_deleted")
     visible = {item.id: item for item in version.items if item.visible}
     if len(set(item_ids)) != len(item_ids) or any(item_id not in visible for item_id in item_ids):
         raise ValueError("ai_item_out_of_scope")
@@ -178,13 +177,11 @@ def prepare(db, owner, version_id, item_ids, confirmed, match_id=None, include_c
     scope = {"resume_version_id": version_id, "match_id": None, "included": included, "excluded": [item.id for item in version.items if item.id not in item_ids], "redacted_fields": redacted, "omitted_fields": ["original_file"] if include_contact else ["contact", "original_file"]}
     if match_id:
         match = db.query(Match).filter_by(id=match_id, owner_id=owner, resume_version_id=version_id).first()
-        job = db.query(JobVersion).filter_by(id=match.job_version_id if match else "", owner_id=owner, status="confirmed").first()
         if not match:
             raise ValueError("match_not_found")
-        if not job:
+        job = active_job_version(db, owner, match.job_version_id)
+        if job.status != "confirmed":
             raise ValueError("confirmed_job_required")
-        if job.job.deleted_at is not None:
-            raise ValueError("job_deleted")
         match_items = {item.requirement_id: item for item in match.items}
         scope["match_id"] = match.id
         scope["job"] = {"job_version_id": job.id, "requirements": [{"id": requirement.id, "category": requirement.category, "text": requirement.text, "required": requirement.required, "source_quote": requirement.source_quote, "match_status": match_items[requirement.id].status if requirement.id in match_items else "unknown", "evidence_ids": [evidence["item_id"] for evidence in match_items[requirement.id].evidence if evidence.get("item_id") in item_ids] if requirement.id in match_items else []} for requirement in job.requirements]}
@@ -366,8 +363,8 @@ def decide(db, owner, suggestion_id, decision, edited_text=None, fact_confirmed=
 
 def apply_suggestions(db, owner, version_id, suggestion_ids):
     """只把同一源版本、同一运行的已接受建议写入新 draft。"""
-    source = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner, status="confirmed").first()
-    if not source or len(set(suggestion_ids)) != len(suggestion_ids):
+    source = active_resume_version(db, owner, version_id)
+    if source.status != "confirmed" or len(set(suggestion_ids)) != len(suggestion_ids):
         raise ValueError("confirmed_version_required")
     suggestions = db.query(AISuggestion).join(AIRun).filter(AISuggestion.id.in_(suggestion_ids), AIRun.owner_id == owner, AIRun.status == "succeeded").all()
     # 审计阻断优先于通用“不可应用”：blocked 是“内容有事实风险”的强结论，

@@ -5,16 +5,14 @@
 """
 from app.core.config import settings
 from app.integrations.dify import configured_client
-from app.models import JobVersion
 from app.schemas.jd_extract import JDExtractOutput
+from app.services.job_versions import active_job_version
 
 INSTRUCTION = "只抽取 JD 明确出现的要求；source_quote 必须为原文连续片段；不新增、不改写；无法判断时 needs_review=true。"
 
 
 def extract_requirements(db, owner: str, job_version_id: str, client=None) -> tuple[JDExtractOutput, str]:
-    version = db.query(JobVersion).filter_by(id=job_version_id, owner_id=owner).first()
-    if version is None:
-        raise ValueError("job_version_not_found")
+    version = active_job_version(db, owner, job_version_id)
     if version.status != "draft":
         raise ValueError("confirmed_job_immutable")
     if not (version.jd_text or "").strip():

@@ -6,7 +6,7 @@
 
 脚本会：
 - 在临时目录建独立 SQLite（不碰开发库），跑 alembic upgrade head；
-- 启动 8000 API、8000 对应 Worker、5173 Vite；
+- 启动 8010 API、8010 对应 Worker、5180 Vite（避开开发服务的 8000/5173）；
 - 用 Playwright（系统 Chrome/Edge）跑工作台/资料库/文档/投递/设置五条流程；
 - 结束后清理进程与临时目录；失败时把截图写进临时目录并打印路径。
 """
@@ -25,8 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
-API = "http://127.0.0.1:8000"
-WEB = "http://127.0.0.1:5173"
+API = "http://127.0.0.1:8010"
+WEB = "http://127.0.0.1:5180"
 
 temp_root = Path(tempfile.mkdtemp(prefix="career-e2e-"))
 db_path = temp_root / "e2e.db"
@@ -41,6 +41,8 @@ env.update({
     "DIFY_BASE_URL": "",
     "DIFY_SUGGEST_API_KEY": "",
     "DIFY_AUDIT_API_KEY": "",
+    # Vite 开发代理默认指向 8000；E2E 显式指向自己的临时 API，避免误打真实开发库。
+    "VITE_API_TARGET": API,
 })
 for name in ("DIFY_SUGGEST_VERSION", "DIFY_AUDIT_VERSION"):
     env[name] = ""
@@ -82,8 +84,13 @@ def wait(url: str, timeout: float = 60.0) -> None:
 def call(method: str, path: str, payload=None):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(API + path, data=data, method=method, headers={"content-type": "application/json"})
-    with opener.open(request) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with opener.open(request) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        # 失败时把后端错误体带上，避免只看到“HTTP 400”无法定位注册/seed 哪一步。
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"{method} {path} -> {exc.code}: {body}") from None
 
 
 # V1.1 起业务 API 都要会话；E2E 在临时库注册一次性 admin 并登录，cookie 由 opener 保存。
@@ -135,10 +142,10 @@ def browser_channel(playwright):
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    start([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000", "--host", "127.0.0.1"], BACKEND)
+    start([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8010", "--host", "127.0.0.1"], BACKEND)
     start([sys.executable, "-m", "app.tasks.worker"], BACKEND)
     node = shutil.which("node") or "node"
-    start([node, "node_modules/vite/bin/vite.js", "--port", "5173", "--strictPort"], FRONTEND)
+    start([node, "node_modules/vite/bin/vite.js", "--port", "5180", "--strictPort"], FRONTEND)
     wait(API + "/health")
     wait(WEB + "/")
     login_for_e2e()

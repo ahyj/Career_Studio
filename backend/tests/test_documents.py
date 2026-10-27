@@ -1,6 +1,6 @@
 """Step 5a-1：模板 seed、简历投影、文档创建的回归测试。
 
-这些用例锁定三件事：两套内置模板一定存在且已发布；投影只读 confirmed 且
+这些用例锁定三件事：三套内置模板一定存在且已发布；投影只读 confirmed 且
 缺失模块为空；create_document 在 draft/未发布模板/错误归属时拒绝，避免为
 非法请求留下孤儿文档记录。
 """
@@ -33,16 +33,20 @@ def _confirmed_version() -> dict:
     return confirmed.json()
 
 
-def test_migration_seeds_two_published_templates():
+def test_migration_seeds_published_templates():
+    """场景：迁移在临时库建好三套内置模板；预期全部已发布且可被列出。
+
+    0014 只追加“技术紧凑版”，原有经典/现代两套的名称与布局保持不变。
+    """
     with SessionLocal() as session:
         templates = session.query(Template).order_by(Template.name).all()
-        assert {row.name for row in templates} == {"经典单栏", "现代双栏"}
+        assert {row.name for row in templates} == {"经典单栏", "现代双栏", "技术紧凑版"}
         versions = session.query(TemplateVersion).all()
-        assert len(versions) == 2
-        assert {row.layout for row in versions} == {"single_column", "two_column"}
+        assert len(versions) == 3
+        assert {row.layout for row in versions} == {"single_column", "two_column", "compact"}
         assert all(row.published for row in versions)
         listed = list_published_templates(session)
-        assert len(listed) == 2
+        assert len(listed) == 3
         assert {row["version_id"] for row in listed} == {row.id for row in versions}
 
 
