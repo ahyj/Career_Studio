@@ -29,7 +29,7 @@ from app.services.resumes import create_resume
 # 章节标题别名；匹配时按别名长度从长到短，避免「项目」抢先命中「项目经历」。
 SECTION_ALIASES: dict[str, tuple[str, ...]] = {
     "basics": ("基本信息", "个人信息", "联系方式", "个人资料", "基本资料"),
-    "summary": ("自我评价", "个人简介", "个人总结", "个人概述", "自我介绍", "简介", "概述"),
+    "summary": ("自我评价", "个人简介", "个人总结", "个人概述", "自我介绍", "个人优势", "简介", "概述"),
     "experience": ("工作经历", "工作经验", "职业经历", "实习经历", "工作履历", "职业履历"),
     "project": ("项目经历", "项目经验", "主要项目", "项目"),
     "education": ("教育经历", "教育背景", "学历背景", "教育"),
@@ -72,6 +72,12 @@ _CITY_NAMES = (
     "宁波", "无锡", "珠海", "东莞", "佛山", "沈阳", "哈尔滨", "昆明", "南昌", "贵阳",
     "南宁", "兰州", "太原", "石家庄", "乌鲁木齐", "海口", "三亚", "香港", "澳门", "台北",
 )
+
+# 这些 2–4 字词常出现在简历顶部但不是姓名；宁可姓名留空，也不把人名填成「五年」。
+_NON_NAME_WORDS = {
+    "五年", "四年", "三年", "两年", "一年", "本科", "硕士", "博士", "大专", "研究生",
+    "男", "女", "已婚", "未婚", "党员", "团员", "在职", "离职", "应届",
+}
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?86[\s\-]?)?1[3-9]\d(?:[\s\-]?\d){8}(?!\d)")
@@ -336,6 +342,8 @@ def _looks_like_name(token: str) -> bool:
     if not all("\u4e00" <= char <= "\u9fff" for char in token):
         return False
     if token in {alias for alias, _section in _ALIASES}:
+        return False
+    if token in _NON_NAME_WORDS:
         return False
     if any(keyword in token for keyword in _ROLE_KEYWORDS):
         return False
