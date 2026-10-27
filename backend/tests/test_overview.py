@@ -13,6 +13,7 @@ def test_meta_exposes_readiness_not_secrets():
     assert body["name"] == "Career Studio"
     assert body["user_mode"] == "local-single-user"
     assert body["ai"]["provider"] == "dify"
+    assert body["ai"]["source"] == "environment" and body["ai"]["env_only"] is True
     assert body["ai"]["suggest"]["configured"] is False
     assert "privacy" in body and "send_scope" in body["privacy"]
     text = response.text.lower()

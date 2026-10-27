@@ -11,7 +11,7 @@ type Meta = {
   name: string
   version: string
   user_mode: string
-  ai: { provider: string; deployment: string; suggest: Channel; audit: Channel }
+  ai: { provider: string; deployment: string; source?: string; env_only?: boolean; base_url_host?: string; workflow_mapping?: Record<string, string>; suggest: Channel; audit: Channel }
   privacy: Record<string, string>
   stack: string[]
 }
@@ -193,6 +193,8 @@ onMounted(load)
         <dl class="facts">
           <div><dt>Provider</dt><dd>{{ meta.ai.provider }}</dd></div>
           <div><dt>部署</dt><dd>{{ meta.ai.deployment }}</dd></div>
+          <div><dt>配置来源</dt><dd>{{ meta.ai.source === 'environment' ? '环境变量（只读）' : (meta.ai.source || '环境变量') }}</dd></div>
+          <div><dt>Base URL</dt><dd>{{ meta.ai.base_url_host || '未配置' }}</dd></div>
           <div><dt>运行模式</dt><dd>{{ meta.user_mode }}</dd></div>
         </dl>
         <div class="channels">

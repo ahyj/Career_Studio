@@ -42,6 +42,22 @@ def run_once(client=None):
                     # 文档也停在 rendering；具体错误码保留可读原因，便于用户重试。
                     task.status = "failed"
                     task.error_code = str(error) if isinstance(error, ValueError) else "document_render_failed"
+        elif task.kind == "ocr":
+            from app.models import File, FileText
+            from app.services.ocr import ocr_file
+            from app.services.storage import storage_path
+            row = session.get(File, task.payload["file_id"])
+            if row is None or row.deleted_at is not None:
+                task.status = "failed"; task.error_code = "FILE_NOT_FOUND"
+            else:
+                try:
+                    text, warnings, pages = ocr_file(storage_path(row.storage_key), row.filename)
+                    session.add(FileText(file_id=row.id, owner_id=task.owner_id, text=text, kind="ocr", warnings=warnings, status="succeeded"))
+                    task.status = "succeeded"; task.result = {"file_id": row.id, "pages": pages, "warnings": len(warnings)}
+                except Exception as error:
+                    # OCR 失败不阻塞手动创建；错误码固定，不把识别正文写进 task。
+                    task.status = "failed"
+                    task.error_code = str(error) if isinstance(error, ValueError) else "OCR_FAILED"
         else: task.status="failed"; task.error_code="UNREGISTERED_TASK"
         # claim 已把状态置为 running；终态变化才写通知，避免重复提醒。
         notify_terminal(session, task, previous_status="running")

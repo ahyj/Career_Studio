@@ -303,3 +303,11 @@
 - 前端新增 `/notifications`、`/recycle`、侧栏两项与未读角标；Settings 数据与账号面板；Resumes/Jobs/Library 增加删除入口。
 - 验证：pytest **183 passed**；前端 vitest 26/tsc/build 通过；PG 通知/回收站/导出/软删/purge 冒烟；Edge 三页加载无错误。
 - 限制：注销未在真实 admin 数据执行；导出同步；通知仅站内；导航位置与 docs/01 建议不一致，待文档统一。
+
+## V1.1 批次 D：OCR、Dify 只读设置、PDF 版式（2026-10-27）
+
+- OCR：安装 `rapidocr`/`onnxruntime`/`pymupdf`；0013 给 file_texts 加 kind/warnings；图片上传自动 OCR、扫描 PDF 逐页栅格化；Worker `ocr` 写文本+低置信度；`POST /files/{id}/ocr`、`GET text?kind=ocr`；资料库增加 OCR 操作/提示。合成图片与合成扫描 PDF 实跑成功；真实简历样本待用户放 `samples/ocr/`。
+- Dify：按用户决定只读环境变量配置；`/api/meta.ai` 增加 source/env_only/base_url_host/workflow_mapping，不下发密钥；设置页展示，未做 PATCH。
+- PDF：字体白名单（雅黑/宋体/楷体）、行高、字号、页边距；预览与生成共用；真实 preview.pdf 200/1页；第三套模板暂不做。
+- 验证：pytest **188 passed**；前端 tsc/vitest 26/build 通过；PG `0013`；Edge 资料库/设置/文档页无错误。
+- 待办：用户提供真实中文简历 OCR 样本并做校正验收；云端 Dify 复验；PDF 字体逐字回归/第三模板可选。

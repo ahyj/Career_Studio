@@ -55,7 +55,7 @@ class File(Base):
 class FileText(Base):
     __tablename__ = "file_texts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); text: Mapped[str] = mapped_column(Text); status: Mapped[str] = mapped_column(String(20), default="succeeded"); error_code: Mapped[str|None] = mapped_column(String(80), nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); text: Mapped[str] = mapped_column(Text); status: Mapped[str] = mapped_column(String(20), default="succeeded"); error_code: Mapped[str|None] = mapped_column(String(80), nullable=True); kind: Mapped[str] = mapped_column(String(20), default="native"); warnings: Mapped[list|None] = mapped_column(JSON, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))

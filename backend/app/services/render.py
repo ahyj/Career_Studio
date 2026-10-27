@@ -27,6 +27,13 @@ PDF_TIMEOUT_MS = 60_000
 _env = Environment(autoescape=select_autoescape(["html", "xml"]), trim_blocks=True, lstrip_blocks=True)
 
 
+FONT_FAMILIES = {
+    "Microsoft YaHei": '"Microsoft YaHei", "SimSun", sans-serif',
+    "SimSun": '"SimSun", "Microsoft YaHei", serif',
+    "KaiTi": '"KaiTi", "Microsoft YaHei", serif',
+}
+
+
 def _render_options(options: dict | None) -> tuple[str, int]:
     """把版式参数收敛为 CSS/页边距；非法值回落默认，避免用户输入影响渲染稳定性。"""
     options = options if isinstance(options, dict) else {}
@@ -40,7 +47,14 @@ def _render_options(options: dict | None) -> tuple[str, int]:
     except (TypeError, ValueError):
         margin_mm = 16
     margin_mm = min(24, max(10, margin_mm))
-    return f"body{{font-size:{font_size}pt}}", margin_mm
+    # 字体只接受白名单，避免把任意字符串拼进 CSS。
+    font_family = FONT_FAMILIES.get(str(options.get("font_family") or ""), FONT_FAMILIES["Microsoft YaHei"])
+    try:
+        line_height = float(options.get("line_height", 1.55))
+    except (TypeError, ValueError):
+        line_height = 1.55
+    line_height = min(1.9, max(1.3, line_height))
+    return f"body{{font-family:{font_family}!important;font-size:{font_size}pt;line-height:{line_height}}}", margin_mm
 
 
 def render_html(version: ResumeVersion, template_version: TemplateVersion, options: dict | None = None) -> str:

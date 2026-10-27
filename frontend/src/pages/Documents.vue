@@ -22,6 +22,8 @@ const previewLoading = ref(false)
 const previewError = ref('')
 const generating = ref(false)
 const fontSize = ref('10.5')
+const fontFamily = ref('Microsoft YaHei')
+const lineHeight = ref('1.55')
 let disposed = false
 
 const confirmedVersions = computed(() =>
@@ -61,7 +63,7 @@ async function loadPreview() {
     // 浏览器内置 PDF 阅读器对 blob iframe 的加载在部分环境下会空白。
     previewPages.value = Number(response.headers.get('x-page-count') || 0)
     await response.body?.cancel()
-    previewUrl.value = `/api/resume-versions/${versionId.value}/preview.pdf?template_version_id=${encodeURIComponent(templateVersionId.value)}&font_size=${fontSize.value}&t=${Date.now()}#navpanes=0&view=FitH`
+    previewUrl.value = `/api/resume-versions/${versionId.value}/preview.pdf?template_version_id=${encodeURIComponent(templateVersionId.value)}&font_size=${fontSize.value}&font_family=${encodeURIComponent(fontFamily.value)}&line_height=${lineHeight.value}&t=${Date.now()}#navpanes=0&view=FitH`
   } catch (cause) {
     previewUrl.value = ''
     previewError.value = cause instanceof Error ? cause.message : '预览生成失败'
@@ -112,7 +114,7 @@ async function generate() {
     const response = await fetch(`/api/resume-versions/${versionId.value}/documents`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ template_version_id: templateVersionId.value, options: { font_size: Number(fontSize.value) } }),
+      body: JSON.stringify({ template_version_id: templateVersionId.value, options: { font_size: Number(fontSize.value), font_family: fontFamily.value, line_height: Number(lineHeight.value) } }),
     })
     if (!response.ok) throw new Error(await message(response, '提交渲染失败，请稍后重试'))
     const created: DocumentRow = await response.json()
@@ -236,6 +238,24 @@ onBeforeUnmount(() => {
               <el-option label="紧凑（9.5pt）" value="9.5" />
               <el-option label="标准（10.5pt）" value="10.5" />
               <el-option label="宽松（11.5pt）" value="11.5" />
+            </el-select>
+          </div>
+
+          <div class="control-block">
+            <label class="control-label" for="doc-font-family">正文字体</label>
+            <el-select id="doc-font-family" v-model="fontFamily" @change="loadPreview">
+              <el-option label="微软雅黑" value="Microsoft YaHei" />
+              <el-option label="宋体" value="SimSun" />
+              <el-option label="楷体" value="KaiTi" />
+            </el-select>
+          </div>
+
+          <div class="control-block">
+            <label class="control-label" for="doc-line-height">行高</label>
+            <el-select id="doc-line-height" v-model="lineHeight" @change="loadPreview">
+              <el-option label="紧凑（1.4）" value="1.4" />
+              <el-option label="标准（1.55）" value="1.55" />
+              <el-option label="宽松（1.7）" value="1.7" />
             </el-select>
           </div>
 

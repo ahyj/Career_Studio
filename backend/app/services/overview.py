@@ -4,6 +4,7 @@
 所有查询带 owner_id，且只返回计数/状态，不返回正文，避免首页意外泄露内容。
 """
 from sqlalchemy.orm import Session
+from urllib.parse import urlsplit
 
 from app.core.config import settings
 from app.models import Application, Document, Job, JobVersion, Match, Resume, ResumeVersion
@@ -103,6 +104,15 @@ def meta() -> dict:
         "ai": {
             "provider": settings.ai_provider,
             "deployment": settings.dify_deployment,
+            # 用户已确认 V1.1 只从环境变量读配置；页面只读展示，不提供写 Key。
+            "source": "environment",
+            "env_only": True,
+            "base_url_host": urlsplit(settings.dify_base_url).hostname or "",
+            "workflow_mapping": {
+                "suggest": "suggest_v1",
+                "audit": "fact_audit_v1",
+                "jd_extract": "jd_extract_v1",
+            },
             "suggest": {
                 "configured": bool(settings.dify_suggest_api_key),
                 "published": settings.dify_suggest_published,
@@ -122,5 +132,5 @@ def meta() -> dict:
             "original_files": "不上传原文件给 Dify",
             "retention": "准备快照有 TTL，过期需重新确认",
         },
-        "stack": ["Vue 3", "Element Plus", "FastAPI", "SQLite", "Dify", "Playwright"],
+        "stack": ["Vue 3", "Element Plus", "FastAPI", "PostgreSQL", "Dify", "Playwright"],
     }

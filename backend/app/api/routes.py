@@ -88,7 +88,7 @@ def auth_change_password(payload: ChangePasswordIn, response: Response, user: Us
 
 
 # 上传白名单与上限集中定义：扩展名决定 MIME 与后续魔数校验分支，避免三处各写一份。
-ALLOWED_UPLOADS={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown"}
+ALLOWED_UPLOADS={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg"}
 MAX_UPLOAD_BYTES=10*1024*1024
 MAX_FILENAME_LENGTH=120
 
@@ -117,6 +117,8 @@ def validate_upload(suffix: str, data: bytes) -> None:
     """
     if suffix==".pdf": ok=data.startswith(b"%PDF-")
     elif suffix==".docx": ok=data.startswith(b"PK\x03\x04")
+    elif suffix==".png": ok=data.startswith(b"\x89PNG\r\n\x1a\n")
+    elif suffix in {".jpg",".jpeg"}: ok=data.startswith(b"\xff\xd8\xff")
     else:
         try:
             data.decode("utf-8")
@@ -142,9 +144,27 @@ def upload(request: Request, data: bytes = Body(...), session: Session=Depends(d
     settings.storage_dir.mkdir(parents=True, exist_ok=True); target.write_bytes(data)
     # mime_type 以扩展名白名单为准，不信任客户端 content-type，避免落库 text/html 等错配值。
     row=File(owner_id=owner,storage_key=key,filename=filename,mime_type=ALLOWED_UPLOADS[suffix],size=len(data),sha256=digest); session.add(row); session.flush()
-    task=Task(owner_id=owner,kind="extract_file",payload={"file_id":row.id}); session.add(task); session.commit(); session.refresh(row)
-    extract_file(session, row, task)
+    # 图片没有原生文本，直接入 OCR 队列；PDF/DOCX/MD 先走原生文本提取（扫描 PDF 可再手动 OCR）。
+    is_image = suffix in {".png", ".jpg", ".jpeg"}
+    task=Task(owner_id=owner,kind="ocr" if is_image else "extract_file",payload={"file_id":row.id}); session.add(task); session.commit(); session.refresh(row)
+    if not is_image:
+        extract_file(session, row, task)
     return row
+
+@router.post("/files/{fid}/ocr")
+def start_ocr(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """为图片或扫描 PDF 创建 OCR 任务；Worker 完成后写 kind=ocr 的 file_texts。"""
+    row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if row is None:
+        err("file_not_found", 404)
+    if Path(row.filename).suffix.lower() not in {".png", ".jpg", ".jpeg", ".pdf"}:
+        err("ocr_unsupported_type")
+    task = Task(owner_id=owner, kind="ocr", payload={"file_id": row.id})
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    return {"id": task.id, "kind": task.kind, "status": task.status}
+
 def extract_file(session, row, task):
     """同步提取文本；owner 一律取文件自身归属，避免任何请求级全局变量。"""
     owner = row.owner_id
@@ -182,11 +202,13 @@ def list_files(session: Session = Depends(db), owner: str = Depends(current_owne
     ]
 
 @router.get("/files/{fid}/text", response_model=TextOut)
-def file_text(fid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
+def file_text(fid:str, kind: str | None = None, session:Session=Depends(db), owner: str = Depends(current_owner)):
     # 回收站里的文件不能再读正文：列表已隐藏，单条接口也必须一致，避免绕过 UI。
     file_row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
     if not file_row: err("text_not_found",404)
-    row=session.query(FileText).filter_by(file_id=fid,owner_id=owner).order_by(FileText.created_at.desc()).first()
+    query = session.query(FileText).filter_by(file_id=fid, owner_id=owner)
+    if kind: query = query.filter(FileText.kind == kind)
+    row=query.order_by(FileText.created_at.desc()).first()
     if not row: err("text_not_found",404)
     return row
 
@@ -565,7 +587,7 @@ def download_document(did: str, session: Session = Depends(db), owner: str = Dep
     return FileResponse(path, media_type="application/pdf", filename=file_row.filename)
 
 @router.get("/resume-versions/{vid}/preview.pdf")
-def preview_pdf(vid: str, template_version_id: str | None = None, font_size: float | None = None, margin_mm: int | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
+def preview_pdf(vid: str, template_version_id: str | None = None, font_size: float | None = None, margin_mm: int | None = None, font_family: str | None = None, line_height: float | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """预览=PDF：复用正式渲染器但不写 documents/files，保证预览与导出同源。"""
     if not template_version_id:
         published = list_published_templates(session)
@@ -576,6 +598,10 @@ def preview_pdf(vid: str, template_version_id: str | None = None, font_size: flo
         options["font_size"] = font_size
     if margin_mm is not None:
         options["margin_mm"] = margin_mm
+    if font_family:
+        options["font_family"] = font_family
+    if line_height is not None:
+        options["line_height"] = line_height
     try:
         data, pages = render_preview(session, owner, vid, template_version_id, options)
     except ValueError as exc: err(str(exc))

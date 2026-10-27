@@ -24,6 +24,7 @@ const dialogVisible = ref(false)
 const dialogTitle = ref('')
 const dialogText = ref('')
 const dialogLoading = ref(false)
+const dialogWarnings = ref<Array<{ text?: string; page?: number; score?: number }>>([])
 const tasks = ref<TaskRow[]>([])
 const taskDrawer = ref(false)
 
@@ -88,20 +89,35 @@ function onPick(event: Event) {
   if (file) void upload(file)
 }
 
-async function viewText(row: FileRow) {
+async function viewText(row: FileRow, kind: string = '') {
   dialogTitle.value = row.filename
   dialogText.value = ''
+  dialogWarnings.value = []
   dialogVisible.value = true
   dialogLoading.value = true
   try {
-    const response = await fetch(`/api/files/${row.id}/text`)
+    const response = await fetch(`/api/files/${row.id}/text${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`)
     if (!response.ok) throw new Error(await message(response, '提取文本不可用'))
     const body = await response.json()
     dialogText.value = body.text || '（没有提取到文本）'
+    dialogWarnings.value = Array.isArray(body.warnings) ? body.warnings : []
   } catch (cause) {
     dialogText.value = cause instanceof Error ? cause.message : '读取失败'
   } finally {
     dialogLoading.value = false
+  }
+}
+
+/** 图片/扫描 PDF 走 OCR 任务；上传图片时后端已自动排队，这里用于扫描 PDF/重跑。 */
+async function startOcr(row: FileRow) {
+  try {
+    const response = await fetch(`/api/files/${row.id}/ocr`, { method: 'POST' })
+    if (!response.ok) throw new Error(await message(response, 'OCR 任务创建失败'))
+    notice.value = `已提交「${row.filename}」OCR，完成后可查看 OCR 文本`
+    await loadTasks()
+    window.setTimeout(() => { void load(); void loadTasks() }, 1500)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'OCR 任务创建失败'
   }
 }
 
@@ -148,7 +164,7 @@ function textLabel(status: string) {
 }
 
 function kindLabel(kind: string) {
-  return { extract_file: '文件提取', ai_run: 'AI 运行', document_render: 'PDF 渲染' }[kind] || kind
+  return { extract_file: '文件提取', ocr: 'OCR 识别', ai_run: 'AI 运行', document_render: 'PDF 渲染' }[kind] || kind
 }
 
 function statusType(status: string) {
@@ -174,7 +190,7 @@ onMounted(() => {
       <div>
         <p class="kicker">资料库</p>
         <h1>把原始材料放进来，提取成可引用的事实</h1>
-        <p class="lede">支持 Markdown / DOCX / PDF；上传后本地提取文本，原文件保存在本机存储，不发送给 AI。</p>
+        <p class="lede">支持 Markdown / DOCX / PDF / PNG / JPG；上传后本地提取文本，图片/扫描 PDF 可走 OCR，原文件保存在本机存储，不发送给 AI。</p>
       </div>
       <el-tag v-if="files.length" effect="plain" round>{{ files.length }} 个文件</el-tag>
     </header>
@@ -184,7 +200,7 @@ onMounted(() => {
         <strong>上传材料</strong>
         <p>单个文件 ≤ 10 MB；扩展名、MIME 与文件结构都会校验。</p>
       </div>
-      <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf" @change="onPick" />
+      <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf,.png,.jpg,.jpeg" @change="onPick" />
       <div class="upload-actions">
         <el-button :disabled="!tasks.length" @click="taskDrawer = true">任务记录</el-button>
         <el-button type="primary" :loading="uploading" @click="input?.click()">选择文件</el-button>
@@ -208,6 +224,8 @@ onMounted(() => {
         </div>
         <el-tag :type="textType(row.text_status)" effect="plain" size="small">{{ textLabel(row.text_status) }}</el-tag>
         <div class="file-actions">
+          <el-button size="small" type="primary" plain @click="startOcr(row)">OCR 识别</el-button>
+          <el-button size="small" @click="viewText(row, 'ocr')">OCR 文本</el-button>
           <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
           <el-button size="small" type="danger" plain @click="removeFile(row)">删除</el-button>
         </div>
@@ -216,7 +234,10 @@ onMounted(() => {
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(760px, 92vw)">
       <el-skeleton v-if="dialogLoading" :rows="6" animated />
-      <pre v-else class="text-body">{{ dialogText }}</pre>
+      <template v-else>
+        <el-alert v-if="dialogWarnings.length" type="warning" :closable="false" show-icon :title="`有 ${dialogWarnings.length} 行低置信度，请校正`" class="ocr-warning" />
+        <pre class="text-body">{{ dialogText }}</pre>
+      </template>
     </el-dialog>
 
     <el-drawer v-model="taskDrawer" title="最近任务" size="420px">
@@ -262,5 +283,6 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .file-main strong { color: #22302a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-main small { color: #7a8a80; font-size: 12px; }
 .text-body { margin: 0; max-height: 60vh; overflow: auto; padding: 14px; border-radius: 6px; background: #f6f8f6; color: #2d3e34; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
+.ocr-warning { margin-bottom: 10px; }
 @media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } .file-actions { grid-column: 2 / -1; justify-self: end; } }
 </style>
