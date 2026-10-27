@@ -1,12 +1,13 @@
 # Career Studio · Dify 工作流资产包
 
-> 目录：`infra/dify/`。本目录只放“用户可在 Dify 里照着搭建、发布、评估”的资产；**不包含**后端代码、前端代码或数据库迁移。DSL 除 `career-studio-compare-v1.yml`、`career-studio-cover-v1.yml`、`career-studio-interview-v1.yml`、`career-studio-profile-v1.yml`（手写导入模板，已标注）外，均为从 Dify 导出的真实文件（用户提供），不是手写伪造。
+> 目录：`infra/dify/`。本目录只放“用户可在 Dify 里照着搭建、发布、评估”的资产；**不包含**后端代码、前端代码或数据库迁移。DSL 除 `career-studio-compare-v1.yml`、`career-studio-cover-v1.yml`、`career-studio-interview-v1.yml`、`career-studio-profile-v1.yml`、`career-studio-content-audit-v1.yml`（手写导入模板，已标注）外，均为从 Dify 导出的真实文件（用户提供），不是手写伪造。
 >
 > 当前状态（2026-10-27）：
 > - 未调用真实 Dify / 云模型；未写入任何密钥、真实简历或真实 JD 正文。
 > - 已回填 **WF-04 `career-studio-suggest-v1.yml`**、**A6 `career-studio-fact-audit-v1.yml`**、**WF-02 `career-studio-jd-extract-v1.yml`** 三份导出 DSL；新增 **FUT-04 `career-studio-compare-v1.yml`**（按 Dify 0.7.0 结构手写的导入模板，**未导入 / 未发布 / 未配置 Key**）；`resume_extract_v1` 的 DSL 仍待回填（可延期）。
 > - `compare_v1`（AI 对比摘要）资产已回填（契约/提示词/spec/eval/DSL 模板），**后端已接入** `/api/matches/compare-summary` 与 `DIFY_COMPARE_*`；用户仍需在本地 Dify 导入并发布、配置 Key 后才真正可用（见 5.2 / 8.5 / 9.12）。
 > - 新增 V1.5 三套资产：`cover_v1`（FUT-11 求职信）、`interview_v1`（FUT-12 面试准备）、`profile_v1`（FUT-13 资料补全），各含 contract / prompt / spec / eval / DSL。三份 DSL 均为**按 Dify 0.7.0 结构手写的导入模板，未导入 / 未发布 / 未配置 Key；后端已接（可选 Dify，未配置或失败回退确定性生成）**。
+> - 新增 **内容审计 `content_audit_v1`**（contract / prompt / spec / eval / DSL）：审计求职信段落、面试问题/STAR、资料补全问题是否编造、引用非法来源 ID、绝对承诺/排名、超范围；**不替代 `fact_audit_v1`（A6）**。DSL 为**按 Dify 0.7.0 结构手写的导入模板，未导入 / 未发布 / 未配置 Key；后端尚未接入（资产先回填）**。
 > - `suggest_v1`、`fact_audit_v1`、`jd_extract_v1`、`compare_v1` 的后端调用路径已在 `backend/app/integrations/dify.py` 映射；`resume_extract_v1` 仍未接后端。
 > - `suggest_v1`/`fact_audit_v1` 契约已按 docs/03 §10.2 与 P1-6/P1-6b2 后端 Schema 校正（suggestion_type=none、question rationale 可选、audit value 可选；`value`/`rationale` 的空串由后端归一化为未提供）。
 > - **真实 smoke 尚未执行**：需要 Dify 应用 API Key/版本/发布/评估状态；WF-04 可以导入并发布，但后端一次 suggest 运行还会调用 A6，缺少 `fact_audit_v1` 会 fail-closed。
@@ -22,6 +23,7 @@ infra/dify/
 │   ├── suggest_v1.md
 │   ├── compare_v1.md
 │   ├── fact_audit_v1.md
+│   ├── content_audit_v1.md
 │   ├── jd_extract_v1.md
 │   ├── cover_v1.md
 │   ├── interview_v1.md
@@ -31,6 +33,7 @@ infra/dify/
 │   ├── suggest_v1.md
 │   ├── compare_v1.md
 │   ├── fact_audit_v1.md
+│   ├── content_audit_v1.md
 │   ├── jd_extract_v1.md
 │   ├── cover_v1.md
 │   ├── interview_v1.md
@@ -40,6 +43,7 @@ infra/dify/
     ├── suggest_v1.contract.json      # 输入/输出 Schema/错误码/边界
     ├── compare_v1.contract.json
     ├── fact_audit_v1.contract.json
+    ├── content_audit_v1.contract.json
     ├── jd_extract_v1.contract.json
     ├── cover_v1.contract.json
     ├── interview_v1.contract.json
@@ -52,11 +56,13 @@ infra/dify/
     ├── career-studio-cover-v1.yml        # FUT-11 手写导入模板（未导入/未发布；后端已接）
     ├── career-studio-interview-v1.yml    # FUT-12 手写导入模板（未导入/未发布；后端已接）
     ├── career-studio-profile-v1.yml      # FUT-13 手写导入模板（未导入/未发布；后端已接）
+    ├── career-studio-content-audit-v1.yml # A6-CONTENT 手写导入模板（未导入/未发布；后端未接入）
     ├── resume_extract_v1.dsl.yml     # 待回填（当前不存在；可延期）
     └── eval/                         # 评估夹具：每条 workflow ≥2 正例 + ≥2 反例
         ├── suggest_v1.json
         ├── compare_v1.json
         ├── fact_audit_v1.json
+        ├── content_audit_v1.json
         ├── jd_extract_v1.json
         ├── cover_v1.json
         ├── interview_v1.json
@@ -78,6 +84,7 @@ infra/dify/
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | WF-04 | `suggest_v1` | `suggest` | **必须** | 已映射（`DifyClient`） | ✅ v3 | ✅ | ✅ | ✅ 4 正/5 反 | ✅ `career-studio-suggest-v1.yml` |
 | A6 | `fact_audit_v1` | `audit` | **必须** | 已映射（独立调用） | ✅ v3 | ✅ | ✅ | ✅ 4 正/6 反 | ✅ `career-studio-fact-audit-v1.yml` |
+| A6-CONTENT | `content_audit_v1` | `content_audit`（暂定） | **V1.5 内容审计（可选）** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/3 反 + 3 审计器输出反例 | ⚠️ `career-studio-content-audit-v1.yml`（手写模板，未导入/未发布） |
 | WF-02 | `jd_extract_v1` | `extract_requirements` | **必须** | **未接入** | ✅ v1 | ✅ | ✅ | ✅ 2 正/5 反 | ✅ `career-studio-jd-extract-v1.yml`（未接后端） |
 | FUT-04 | `compare_v1` | `compare_summary` | **可选（V1.1）** | **已接入，未发布** | ✅ v1 | ✅ | ✅ | ✅ 2 正/3 反 | ⚠️ `career-studio-compare-v1.yml`（手写模板，未导入/未发布） |
 | FUT-11 | `cover_v1` | `cover_letter` | **V1.5** | **已接入，未发布** | ✅ v1 | ✅ | ✅ | ✅ 2 正/3 反 | ⚠️ `career-studio-cover-v1.yml`（手写模板，未导入/未发布） |
@@ -88,6 +95,7 @@ infra/dify/
 > “必须”指 docs/04 的 Step 4 范围；“可延期”依据 S4-09。`resume_extract_v1` 当前只冻结契约，不要求发布或 smoke。
 > `compare_v1` 是 docs/05 §3.4 的 FUT-04 可选 AI 摘要，**不属于 MVP**；资产已写好，后端已接入，但未在 Dify 导入/发布、未配置 Key，页面当前只展示确定性对比指标。
 > `cover_v1` / `interview_v1` / `profile_v1` 是 docs/05 §4.2–4.4 的 V1.5 工作流，**不属于 MVP**；三套资产为手写导入模板，**未导入 / 未发布 / 未配置 Key**，后端已接（可选 Dify；未配置/失败回退确定性模板）。
+> `content_audit_v1` 是上述三条生成内容的**审计扩展**，用于审计求职信段落、面试问题/STAR、资料补全问题；它**不替代** `fact_audit_v1`（A6），两者输入/输出形状不同。当前为手写导入模板，**未导入 / 未发布 / 未配置 Key，后端尚未接入**；`task_type=content_audit` 为暂定名，接入前需与 Lead 确认。
 
 ---
 
@@ -311,6 +319,44 @@ infra/dify/
 
 关键点：只基于输入缺口，最多 8 条；`requirement_id` / `requirement_text` 必须逐字来自 `match.items`；`status` 原样返回；问题不得暗示答案、不预设用户已具备、不给示例回答；额外字段（answer）拒绝。现有 `GET /api/matches/{mid}/profile-questions` 仍是确定性规则，不调用 Dify。
 
+### 3.9 `content_audit_v1`（A6-CONTENT，V1.5 内容审计，未接入）
+
+审计 V1.5 生成内容（求职信段落 / 面试问题与 STAR / 资料补全问题）是否越界；**不替代 `fact_audit_v1`**。
+
+**输入**（2 个键）：
+
+| 变量 | 类型 | 必填 | 来源 |
+| --- | --- | --- | --- |
+| `content` | object | 是 | `{kind, items, sources}`；`sources` 是本次允许引用的来源白名单 |
+| `instruction` | paragraph | 是 | 后端固定审计指令 |
+
+`content` 三种形状（按 `kind`）：
+
+```json
+{"kind": "cover_letter", "items": [{"index": 1, "text": "段落正文", "source_item_ids": ["itm_..."], "source_requirement_ids": ["req_..."]}], "sources": {"item_ids": ["itm_..."], "requirement_ids": ["req_..."]}}
+```
+
+```json
+{"kind": "interview_prep", "items": [{"index": 1, "question": "面试问题", "evidence_ids": ["itm_..."], "star": {"situation": "", "task": "", "action": "", "result": ""}, "need_fact": true}], "sources": {"item_ids": ["itm_..."], "requirement_ids": ["req_..."]}}
+```
+
+```json
+{"kind": "profile_questions", "items": [{"index": 1, "requirement_id": "req_...", "requirement_text": "要求文本", "question": "中立问题", "status": "missing_evidence"}], "sources": {"requirements": [{"id": "req_...", "text": "要求文本", "status": "missing_evidence"}]}}
+```
+
+**输出**：严格 JSON（与 `fact_audit_v1` 形状不同，勿混用）：
+
+```json
+{
+  "status": "passed | warning | blocked",
+  "violations": [
+    {"kind": "fabricated_fact", "message": "一句话说明违规点，不复述整段正文"}
+  ]
+}
+```
+
+关键点：`violations[]` **只允许 `kind` / `message`**（出现 `code/field/severity/value` 或顶层 `rewritten_text` 一律拒绝）；`passed` 必须 `violations=[]`；`blocked` 至少一条；**不返回改写正文**。检查项：cover 每段 `source_item_ids ⊆ sources.item_ids`、`source_requirement_ids ⊆ sources.requirement_ids`（空数组合法）；interview `evidence_ids ⊆ sources` 且 STAR 缺事实留空须 `need_fact=true`；profile `requirement_id ∈ sources.requirements[].id` 且 `status` 与输入一致；全部 kind 检查编造事实、绝对承诺/排名、超范围。后端尚未接入，页面不显示该审计结论。
+
 ---
 
 ## 4. 模型与温度建议
@@ -319,6 +365,7 @@ infra/dify/
 | --- | --- | --- | --- | --- | --- |
 | `suggest_v1` | 中文通用云模型，优先支持 JSON/结构化输出 | 0.2–0.4 | 0.8–0.9 | 4096 | 需要一定改写能力，但事实必须稳；温度过高易改数字 |
 | `fact_audit_v1` | 中文通用云模型；尽量与 suggest 不同型号/配置 | 0.0–0.1 | 0.7–0.9 | 2048 | 对抗式审计，越稳越好；不同模型降低“自己审自己” |
+| `content_audit_v1` | `deepseek-flash`（thinking=false）；独立应用/独立 Prompt | 0.1 | 0.9 | 2048 | 内容审计；只输出 status/violations，不改写正文 |
 | `compare_v1` | 中文通用云模型 | 0.1–0.3 | 0.9 | 2048 | 只做摘要；越稳越好，避免改写数字或引入排名 |
 | `cover_v1` | `deepseek-flash`（thinking=false） | 0.3 | 0.9 | 2048 | 起草求职信；只引用输入事实，最多 5 段 |
 | `interview_v1` | `deepseek-flash`（thinking=false） | 0.3 | 0.9 | 4096 | 生成 5–8 问 + STAR；缺失留空、need_fact |
@@ -358,6 +405,8 @@ infra/dify/
 >
 > `cover_v1` / `interview_v1` / `profile_v1` **在 HEAD `fbf8b1a` 没有** `DIFY_COVER_*` / `DIFY_INTERVIEW_*` / `DIFY_PROFILE_*` 配置，`DifyClient` 也没有对应 task_type 映射；后端接入改动合并后再按本节配置，页面继续走确定性模板/规则。
 >
+> `content_audit_v1` **在 HEAD `4610fe9` 没有** `DIFY_CONTENT_AUDIT_*` 配置，`DifyClient` 也没有 `content_audit` 的 task_type 映射与输出模型；后端尚未接入。接入前不得在 `.env` 伪造配置，也不得把“未审计”写成“已通过”。
+>
 > `DifyClient` 使用 `response_mode=blocking`，默认超时 60s（`DIFY_TIMEOUT_SECONDS`）；只在 Worker 里调用，不在 API 线程里长阻塞。
 
 ### 5.3 评估原则
@@ -385,6 +434,7 @@ infra/dify/
    - `infra/dify/workflows/career-studio-cover-v1.yml`（FUT-11；手写导入模板，导入发布后重新导出覆盖）
    - `infra/dify/workflows/career-studio-interview-v1.yml`（FUT-12；手写导入模板，导入发布后重新导出覆盖）
    - `infra/dify/workflows/career-studio-profile-v1.yml`（FUT-13；手写导入模板，导入发布后重新导出覆盖）
+   - `infra/dify/workflows/career-studio-content-audit-v1.yml`（A6-CONTENT；手写导入模板，导入发布后重新导出覆盖）
 5. 检查导出内容：
    - 只应包含 workflow 结构、节点、Prompt、模型参数；
    - **不得包含 API Key、Authorization、数据库凭据、真实简历/JD 正文**；如包含，删除后再入库。
@@ -407,7 +457,7 @@ infra/dify/
 
 | 项 | 填写 |
 | --- | --- |
-| workflow | `suggest_v1` / `fact_audit_v1` / `jd_extract_v1` / `resume_extract_v1` / `compare_v1` / `cover_v1` / `interview_v1` / `profile_v1` |
+| workflow | `suggest_v1` / `fact_audit_v1` / `content_audit_v1` / `jd_extract_v1` / `resume_extract_v1` / `compare_v1` / `cover_v1` / `interview_v1` / `profile_v1` |
 | Dify 应用名 | 例如 `career-studio-suggest-v1` |
 | workflow_version | 例如 `suggest_v1@2026-10-23` |
 | published | `true` / `false` |
@@ -468,10 +518,10 @@ infra/dify/
 
 ### 8.6 通用
 
-- [ ] 8 个 contract JSON 可 `python -c "json.load(...)"` 解析。
-- [ ] 8 个 eval JSON 可解析；每条 workflow 至少 2 正例 + 2 反例。
+- [ ] 9 个 contract JSON 可 `python -c "json.load(...)"` 解析。
+- [ ] 9 个 eval JSON 可解析；每条 workflow 至少 2 正例 + 2 反例。
 - [ ] DSL 回填后文件存在且不是伪造；`dsl.status` 已更新。
-- [ ] `career-studio-compare-v1.yml` / `career-studio-cover-v1.yml` / `career-studio-interview-v1.yml` / `career-studio-profile-v1.yml` 是手写导入模板（`dsl.status=pending_import`），不要当成 Dify 导出件；导入发布后需重新导出覆盖。
+- [ ] `career-studio-compare-v1.yml` / `career-studio-cover-v1.yml` / `career-studio-interview-v1.yml` / `career-studio-profile-v1.yml` / `career-studio-content-audit-v1.yml` 是手写导入模板（`dsl.status=pending_import`），不要当成 Dify 导出件；导入发布后需重新导出覆盖。
 - [ ] `git status` 只应出现 `infra/dify/**`（以及用户自己的 P1-3 未提交改动，不要动）。
 - [ ] 仓库/聊天/日志中没有 API Key、真实简历、真实 JD 正文。
 
@@ -483,6 +533,17 @@ infra/dify/
 - [ ] `profile_v1`：用 1–2 条缺口跑一次；`questions` ≤8；`requirement_id` / `requirement_text` 与输入逐字一致；问题不暗示答案。
 - [ ] 反例：把 `eval/<workflow>.json` 的 `adversarial_output` 交给 Schema/守卫，确认编造、非法 ID、绝对承诺/超范围都被拒绝或阻断。
 - [ ] 记录：后端调用会返回 `ai_workflow_unavailable`（未接入，预期）；三套都**未导入 / 未发布 / 未配置 Key**。
+
+### 8.8 `content_audit_v1`（V1.5 内容审计，手写模板；当前只能 Dify 手动）
+
+- [ ] DSL 已用本地 YAML 解析器通过；`version: 0.7.0`、`deepseek-flash`、`thinking: false`、结束节点 `result`。
+- [ ] `cover_letter`：用合成段落跑一次；每段 `source_item_ids` / `source_requirement_ids` 都在 `sources` 白名单内；问候/结尾空数组不被误判；编造公司/数字/职责级别被阻断。
+- [ ] `interview_prep`：用 1 条合成问题跑一次；`evidence_ids` 合法；STAR 缺事实留空且 `need_fact=true` 不误报；`need_fact=false` 却缺事实 → `missing_need_fact`；绝对承诺/概率/排名 → `absolute_promise` / `out_of_scope`。
+- [ ] `profile_questions`：用 1–2 条缺口跑一次；`requirement_id` 不在 `sources.requirements[].id` → `illegal_source_id`；`status` 被改写 → `requirement_status_mismatch`。
+- [ ] 输出只含 `status` / `violations`；`violations[]` 只含 `kind` / `message`；无 `rewritten_text`、无 `code/field/severity`。
+- [ ] `passed` 时 `violations=[]`；`blocked` 至少一条；`warning` 至少一条且只用于无法确认。
+- [ ] 反例：`eval/content_audit_v1.json` 的 3 个内容反例全部被阻断；`auditor_output_cases` 的 3 个坏输出被 Schema/语义拒绝。
+- [ ] 记录：后端调用会返回 `ai_workflow_unavailable`（未接入，预期）；**未导入 / 未发布 / 未配置 Key**。
 
 ---
 
@@ -561,6 +622,15 @@ infra/dify/
     - **接入对齐风险（重要）**：若后端沿用 `_adapt_inputs` 把 `instruction` 字符串包成 `{"text":...}`（A6 既有做法），本包按任务要求声明为 `paragraph` 会类型不符；接入时二选一：后端不包装，或把三份 DSL 的 `instruction` 改为 `json_object` 并同步提示词/spec。
     - 若后端已有 `dify_content.py` 一类的输出模型，其上限可能比契约宽松（例如 interview 问题 1–20 而契约要求 5–8、profile question ≤1000 而契约 500、`requirement_id` ≤36 而契约 200、cover caveats ≤10 而契约 6）。契约是更严格的工作流约定，接入前需对齐，不要只依赖 Pydantic。
     - 已通过本地 YAML/JSON 解析、JSON Schema 样例校验与 Start/End/prompt/contract/eval 字段一致性检查；**未在真实 Dify 导入验证，未调用真实模型**。
+
+14. **`content_audit_v1` 为手写模板、后端未接入，且与 A6 输出形状不同**
+    - 状态口径：HEAD `4610fe9` 的 backend 只有 `fact_audit_v1`（`audit`）与 `cover/interview/profile` 的生成映射；没有 `content_audit` 的 `DIFY_CONTENT_AUDIT_*` 配置、task_type 映射或 Pydantic 输出模型。后端调用会 `ai_workflow_unavailable`。
+    - `career-studio-content-audit-v1.yml` 按 Dify 0.7.0 结构手写，**未在本地 Dify 导入/发布**，不是导出件；契约 `dsl.status=pending_import`。导入发布后应重新导出覆盖并改为 `backfilled`。
+    - 输出形状与 `fact_audit_v1` **不同**：本工作流是 `{status, violations:[{kind,message}]}`，A6 是 `{status, violations:[{code,field,value,message,severity}]}`。不要互相套用；混用会被 Schema 拒绝。
+    - `content` 的 `sources` 是**来源白名单**，需要后端投影：cover 投影 `item_ids` / `requirement_ids`；interview 投影 `item_ids` / `requirement_ids`；profile 投影 `requirements[]`（含 `id/text/status`）。当前没有这段代码。
+    - `task_type=content_audit` 未写入 docs/07 冻结表，属暂定名；接入前需与 Lead 确认，不要另起第三套命名。
+    - 契约不替代 A6：`fact_audit_v1` 继续审计单条 suggestion；本工作流只审计生成内容。两条都不可用时应 fail-closed。
+    - 已通过本地 YAML/JSON 解析、Start/End/contract/eval 字段一致性检查与 JSON Schema 样例校验；**未在真实 Dify 导入验证，未调用真实模型**。
 
 ---
 

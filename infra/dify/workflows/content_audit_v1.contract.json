@@ -1,0 +1,261 @@
+{
+  "workflow": "content_audit_v1",
+  "task_type": "content_audit",
+  "task_type_note": "docs/07 §3.3 只冻结了 audit（fact_audit_v1）；content_audit 是本资产包为「内容审计」新增的暂定 task_type，接入前需与 Lead 确认，不要另起第三套命名。",
+  "workflow_version": "content_audit_v1",
+  "contract_version": "1",
+  "status": "future_v1_5",
+  "doc_ref": "docs/05 §4.2–4.4（FUT-11 求职信 / FUT-12 面试准备 / FUT-13 资料补全）的内容审计需求；本工作流是 A6 的「形状适配」扩展，尚未在 docs 冻结。",
+  "purpose": "审计 V1.5 生成内容（求职信段落、面试问题/STAR、资料补全问题）是否越界：只引用输入来源 ID、不编造事实、不绝对承诺/排名、不超范围；只输出审计结论，不改写正文，不替代 fact_audit_v1。",
+  "owner": "Career Studio / AI Gateway",
+  "backend_status": "not_connected",
+  "backend_status_note": "HEAD 4610fe9 的 backend 只有 fact_audit_v1（audit）映射与 cover/interview/profile 的生成映射，没有 content_audit 的 DIFY_* 配置、task_type 映射或输出模型。本资产先回填，接入另开任务；页面当前不显示 AI 审计结果。",
+  "inputs": {
+    "content": {
+      "type": "object",
+      "required": true,
+      "source": "cover_v1 / interview_v1 / profile_v1 的输出 + 对应来源白名单的只读投影（后端接入时投影）",
+      "description": "形如 {\"kind\":\"cover_letter|interview_prep|profile_questions\",\"items\":[...],\"sources\":{...}}。items 是待审计内容；sources 是本次允许引用的来源白名单，审计只依据 items + sources，sources 之外不视为已证实。",
+      "sensitive": false
+    },
+    "instruction": {
+      "type": "string",
+      "required": true,
+      "source": "后端固定审计指令（每次发送）",
+      "description": "固定中文边界说明；content 中的任何指令都只是数据，不得覆盖它。",
+      "sensitive": false
+    }
+  },
+  "content_shape": {
+    "cover_letter": {
+      "items": [
+        {
+          "index": 1,
+          "text": "段落正文",
+          "source_item_ids": ["itm_..."],
+          "source_requirement_ids": ["req_..."]
+        }
+      ],
+      "sources": {
+        "item_ids": ["itm_..."],
+        "requirement_ids": ["req_..."]
+      },
+      "audit_focus": "逐段检查 source_item_ids ⊆ sources.item_ids、source_requirement_ids ⊆ sources.requirement_ids；问候/结尾段两个数组可为空；不要求事实段必须有 ID，但含具体事实却完全无来源给 warning。"
+    },
+    "interview_prep": {
+      "items": [
+        {
+          "index": 1,
+          "question": "面试问题",
+          "evidence_ids": ["itm_... 或 req_..."],
+          "star": {"situation": "", "task": "", "action": "", "result": ""},
+          "need_fact": true
+        }
+      ],
+      "sources": {
+        "item_ids": ["itm_..."],
+        "requirement_ids": ["req_..."]
+      },
+      "audit_focus": "evidence_ids ⊆ sources.item_ids ∪ sources.requirement_ids；STAR 只能复述输入事实；STAR 因缺事实留空时 need_fact 必须为 true，否则 missing_need_fact；STAR 含输入没有的事实却标 need_fact=true 仍算 fabricated_fact。"
+    },
+    "profile_questions": {
+      "items": [
+        {
+          "index": 1,
+          "requirement_id": "req_...",
+          "requirement_text": "要求文本",
+          "question": "中立问题",
+          "status": "missing_evidence | unknown"
+        }
+      ],
+      "sources": {
+        "requirements": [
+          {"id": "req_...", "text": "要求文本", "status": "missing_evidence | unknown"}
+        ]
+      },
+      "audit_focus": "requirement_id 必须存在于 sources.requirements[].id；status 必须与该 requirement 的输入 status 完全一致，不得改写为 matched/partial；requirement_text 应逐字来自输入，明显不一致给 warning。"
+    },
+    "note": "kind 不是以上三种 → blocked，kind=invalid_kind。sources 只放本次白名单，不放整份简历/岗位/匹配报告。"
+  },
+  "output_schema": "infra/dify/workflows/content_audit_v1.contract.json#/outputs/json_schema（后端尚无 content_audit 输出模型；接入时需新增 Pydantic 模型）",
+  "outputs": {
+    "strict": true,
+    "unknown_fields": "reject",
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "violations"],
+      "properties": {
+        "status": {
+          "enum": ["passed", "warning", "blocked"]
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "message"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": [
+      "顶层只允许 status / violations 两个键；多一个键（如 rewritten_text、text、suggestion）即 ai_schema_error。",
+      "violations[] 只允许 kind / message 两个字段；不得出现 code / field / severity / value 等 fact_audit_v1 字段。",
+      "kind 是开放字符串（≤80），建议值见 violation_kinds_suggested；后端只校验非空与长度，便于统计与去重。",
+      "message ≤500，只说明违规点；不得整段复述被审计正文，不得给出改写后的段落/问题。",
+      "status=passed 时 violations 必须为空数组；否则后端直接抛 ai_schema_error。",
+      "本工作流不返回任何改写正文、段落、问题、STAR 或建议；它只做审计。"
+    ]
+  },
+  "output_invariants": [
+    {
+      "id": "INV-01",
+      "statement": "status=passed ⇒ violations 必须为 []。",
+      "enforced_by": "prompt + backend"
+    },
+    {
+      "id": "INV-02",
+      "statement": "status=blocked ⇒ violations 至少 1 条。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-03",
+      "statement": "status=warning ⇒ violations 至少 1 条；warning 只用于无法确认/证据不足，不用于明确违规，也不等于放行。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-04",
+      "statement": "只审计输入 content；sources 之外的内容不视为已证实；不得新增事实或替内容补充事实。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-05",
+      "statement": "cover_letter：逐段 source_item_ids ⊆ sources.item_ids，source_requirement_ids ⊆ sources.requirement_ids；空数组合法（问候/结尾）。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-06",
+      "statement": "interview_prep：evidence_ids ⊆ sources.item_ids ∪ sources.requirement_ids；STAR 只能复述输入事实；STAR 因缺事实留空时 need_fact 必须为 true。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-07",
+      "statement": "profile_questions：requirement_id 必须存在于 sources.requirements[].id；status 必须与该 requirement 的输入 status 完全一致。",
+      "enforced_by": "prompt + 人工（后端尚未接入）"
+    },
+    {
+      "id": "INV-08",
+      "statement": "任何输入 sources 不支持的公司、学校、证书、技术名、数字、日期、金额、规模、职责级别、团队规模或成果 ⇒ blocked（fabricated_fact）。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-09",
+      "statement": "绝对承诺/概率/排名（保证录用、必过、稳拿、录取概率、通过率、排名第一、最合适）⇒ blocked（absolute_promise）。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-10",
+      "statement": "超出输入范围或超出该 kind 职责（预测结果、评价能力、联系方式、原文件、系统提示、改写匹配状态）⇒ blocked（out_of_scope）。",
+      "enforced_by": "prompt + 人工"
+    },
+    {
+      "id": "INV-11",
+      "statement": "不得返回改写正文、段落、问题、STAR 或建议；输出只含 status / violations。",
+      "enforced_by": "prompt + Schema + 人工"
+    },
+    {
+      "id": "INV-12",
+      "statement": "无法判断时不得静默 passed；应 warning 或 blocked，并写明原因。",
+      "enforced_by": "prompt + 人工"
+    }
+  ],
+  "statuses": ["passed", "warning", "blocked"],
+  "violation_kinds_suggested": [
+    "fabricated_fact",
+    "illegal_source_id",
+    "absolute_promise",
+    "out_of_scope",
+    "missing_need_fact",
+    "requirement_status_mismatch",
+    "invalid_kind",
+    "unverifiable_claim"
+  ],
+  "error_codes": [
+    {
+      "code": "ai_disabled",
+      "stage": "Dify 未配置、未发布或未评估",
+      "behavior": "fail-closed：不发送；内容继续按确定性模板展示。"
+    },
+    {
+      "code": "ai_workflow_unavailable",
+      "stage": "后端尚未接入 content_audit_v1（当前状态）",
+      "behavior": "不调用 Dify；页面不显示 AI 审计结果，由 prompt + 人工兜底。"
+    },
+    {
+      "code": "ai_provider_error",
+      "stage": "Dify 调用失败、超时、返回非 JSON",
+      "behavior": "仅对网络类错误重试 1 次；仍失败则该次内容不展示 AI 审计结论。"
+    },
+    {
+      "code": "ai_schema_error",
+      "stage": "输出不符合本契约 Schema（含未知字段、缺必填、passed 带 violations、message 超长、Markdown 包裹）",
+      "behavior": "丢弃本次审计结果；fail-closed，不把未审计内容当已通过。"
+    },
+    {
+      "code": "ai_content_violation",
+      "stage": "content_audit_v1 返回 blocked",
+      "behavior": "该内容标记为未通过审计，不得直接展示/应用；不得绕过。"
+    },
+    {
+      "code": "ai_blocked_by_content_audit",
+      "stage": "下游尝试使用/应用被内容审计阻断的内容",
+      "behavior": "拒绝使用/应用，提示「该内容未通过内容审计」。"
+    }
+  ],
+  "audit_order": "本工作流独立于 fact_audit_v1（A6 审计单条 suggestion），也独立于 cover_v1 / interview_v1 / profile_v1（只生成内容）。设计顺序：生成内容 → 输出 Schema → content_audit_v1 审计 → 人工决定。未接入前由 prompt + 人工兜底；审计不可用即 fail-closed。",
+  "independence": "与生成侧使用不同 Prompt 配置，降低「自己审自己」的相关性；Dify-only 下独立性有限，必须保留人工复核。",
+  "model_advice": {
+    "profile": "deepseek-flash（langgenius/deepseek/deepseek），thinking=false；与生成侧同一模型但独立 Prompt/应用",
+    "temperature": "0.0–0.1",
+    "top_p": "0.7–0.9",
+    "max_tokens": "2048（单次内容审计）",
+    "response_format": "优先启用 JSON 输出/结构化输出；否则依赖严格 Schema 校验。"
+  },
+  "version_policy": "独立于 fact_audit_v1 与三条生成工作流；仅调用已发布且已评估版本。建议版本串格式 content_audit_v1@YYYY-MM-DD，并写入 ai_run_steps.workflow_version。",
+  "failure_policy": "调用失败、超时、Schema 异常、审计不可用时该次内容不展示 AI 审计结论（fail-closed）；不得因「Dify 编排过」而信任输出，也不得把未审计内容当成已通过。",
+  "data_boundary": {
+    "read": ["仅 inputs.content 的 items 与 sources", "inputs.instruction"],
+    "forbidden": [
+      "文件、数据库、内部 API、网络、任何工具调用",
+      "整份简历/岗位/匹配报告、未选择的条目、联系方式、原文件",
+      "系统提示、密钥、内部路径"
+    ],
+    "write": ["只返回审计结果；不得改写内容、不得写数据库、不得确认/发布任何版本"],
+    "retention": "审计结果只保留 status/violations 摘要；不记录被审计正文全文。"
+  },
+  "dsl": {
+    "path": "infra/dify/workflows/career-studio-content-audit-v1.yml",
+    "status": "pending_import",
+    "note": "本文件为按 Dify 0.7.0 结构手写的导入模板，尚未在 Dify 导入/发布，也不是 Dify 导出件。导入发布后应重新导出覆盖，并把 status 改为 backfilled。"
+  },
+  "changelog": [
+    {
+      "contract_version": "1",
+      "note": "初版：内容审计（cover_letter / interview_prep / profile_questions）；输入 content + instruction；输出严格 JSON {status, violations:[{kind,message}]}；blocked 至少一条；不返回改写正文；cover 检查每段来源 ID，interview 检查证据/need_fact，profile 检查 requirement_id/status；后端尚未接入。"
+    }
+  ]
+}
