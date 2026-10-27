@@ -18,6 +18,7 @@ from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate,
 from app.schemas.ai import AITestIn, ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
+from app.schemas.cover_letter import CoverLetterOut, CoverLetterUpdateIn
 from app.schemas.compare_summary import CompareSummaryIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
@@ -33,6 +34,7 @@ from app.services.matching import create_match, get_match, list_jobs, list_match
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
+from app.services import cover_letters as cover_letter_service
 from app.services.application_stats import application_stats
 from app.services.application_export import export_rows as application_export_rows, to_csv as applications_to_csv, to_xlsx as applications_to_xlsx
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
@@ -49,6 +51,12 @@ _VERSION_NOT_FOUND={"version_not_found","resume_version_not_found","job_version_
 def err_version(exc):
     code=str(exc)
     err(code, 404 if code in _VERSION_NOT_FOUND else 400)
+
+# 求职信错误映射：不存在/越权统一 404；版本未确认、非 draft、来源非法等业务错误 400。
+_COVER_LETTER_NOT_FOUND={"application_not_found","version_not_found","job_version_not_found","cover_letter_not_found"}
+def err_cover_letter(exc):
+    code=str(exc)
+    err(code, 404 if code in _COVER_LETTER_NOT_FOUND else 400)
 
 # ---- V1.1 认证（FUT-02）：公开注册/登录；会话 Cookie HttpOnly、SameSite=Lax。 ----
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -739,6 +747,56 @@ def export_applications(format: str = "csv", session: Session = Depends(db), own
 def application_stats_route(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """V1.5 FUT-10：只读投递漏斗/渠道/阶段耗时；不返回备注/正文。"""
     return application_stats(session, owner)
+
+# ===== V1.5 FUT-11 求职信 =====
+# 顺序要求：必须写在 /applications/{aid} 之前，先声明更具体的子路径，
+# 避免未来调整成通配路由时被单条投递路由抢先匹配。
+
+@router.post("/applications/{aid}/cover-letters", response_model=CoverLetterOut)
+def generate_cover_letter_route(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """按投递固定引用的 confirmed 版本生成 draft 求职信；每次调用新增一条历史。"""
+    try:
+        row = cover_letter_service.generate_cover_letter(session, owner, aid)
+    except ValueError as exc:
+        err_cover_letter(exc)
+    return cover_letter_service.serialize_cover_letter(row)
+
+
+@router.get("/applications/{aid}/cover-letters", response_model=list[CoverLetterOut])
+def list_cover_letters_route(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """某条投递的求职信历史，最新在前；投递不存在/越权 404。"""
+    try:
+        rows = cover_letter_service.list_cover_letters(session, owner, aid)
+    except ValueError as exc:
+        err_cover_letter(exc)
+    return [cover_letter_service.serialize_cover_letter(row) for row in rows]
+
+
+@router.get("/cover-letters/{lid}", response_model=CoverLetterOut)
+def read_cover_letter(lid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """按 owner 读取单份求职信；不存在/越权 404。"""
+    row = cover_letter_service.get_cover_letter(session, owner, lid)
+    if row is None:
+        err("cover_letter_not_found", 404)
+    return cover_letter_service.serialize_cover_letter(row)
+
+
+@router.patch("/cover-letters/{lid}", response_model=CoverLetterOut)
+def update_cover_letter_route(lid: str, payload: CoverLetterUpdateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """只允许编辑 draft 的标题/全文/段落；段落来源必须是该投递版本的条目/要求。"""
+    try:
+        row = cover_letter_service.update_cover_letter(
+            session,
+            owner,
+            lid,
+            payload.title,
+            payload.content,
+            [paragraph.model_dump() for paragraph in payload.paragraphs] if payload.paragraphs is not None else None,
+        )
+    except ValueError as exc:
+        err_cover_letter(exc)
+    return cover_letter_service.serialize_cover_letter(row)
+
 
 @router.get("/applications/{aid}", response_model=ApplicationOut)
 def read_application(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDrawer, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import { canEditCoverLetter, coverLetterErrorText, coverLetterPatch, latestCoverLetter, paragraphSources, type CoverLetter } from './coverLetter'
 
 /** 投递台：把“岗位版本 + 确认简历 + PDF”固化成投递记录，状态只追加历史。 */
 type JobVersion = { id: string; number: number; status: string; title: string }
@@ -67,6 +68,17 @@ const statusEdits = ref<Record<string, { status: string; note: string }>>({})
 const stats = ref<Stats>()
 const statsError = ref('')
 const exporting = ref('')
+// V1.5 FUT-11：求职信按投递懒加载，打开抽屉才请求，不拖慢投递列表。
+const coverApp = ref<Application | null>(null)
+const coverVisible = ref(false)
+const coverState = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
+const coverError = ref('')
+const coverNotice = ref('')
+const coverLetter = ref<CoverLetter | null>(null)
+const coverTitle = ref('')
+const coverContent = ref('')
+const coverGenerating = ref(false)
+const coverSaving = ref(false)
 
 const jobVersions = computed(() =>
   jobs.value.flatMap((job) => job.versions.filter((version) => version.status === 'confirmed').map((version) => ({ ...version, jobTitle: job.title }))),
@@ -220,6 +232,88 @@ async function loadStats() {
   }
 }
 
+/** 求职信：把服务端返回值灌进可编辑副本，草稿状态决定是否禁用输入。 */
+function applyCoverLetter(letter: CoverLetter) {
+  coverLetter.value = letter
+  coverTitle.value = letter.title
+  coverContent.value = letter.content
+  coverState.value = 'success'
+}
+
+/** 打开抽屉并拉列表；无记录时进入 empty，由用户显式点“生成求职信”。 */
+async function openCoverLetter(application: Application) {
+  coverApp.value = application
+  coverVisible.value = true
+  coverState.value = 'loading'
+  coverError.value = ''
+  coverNotice.value = ''
+  coverLetter.value = null
+  try {
+    const response = await fetch(`/api/applications/${application.id}/cover-letters`)
+    if (!response.ok) throw new Error(await message(response, '求职信加载失败'))
+    const list: CoverLetter[] = await response.json()
+    const latest = latestCoverLetter(list)
+    if (latest) applyCoverLetter(latest)
+    else coverState.value = 'empty'
+  } catch (cause) {
+    coverState.value = 'error'
+    coverError.value = coverLetterErrorText(cause instanceof Error ? cause.message : '求职信加载失败')
+  }
+}
+
+/** 生成只产出 draft；失败保留当前抽屉内容，错误内联显示。 */
+async function generateCoverLetter() {
+  if (!coverApp.value || coverGenerating.value) return
+  coverGenerating.value = true
+  coverError.value = ''
+  coverNotice.value = ''
+  try {
+    const response = await fetch(`/api/applications/${coverApp.value.id}/cover-letters`, { method: 'POST' })
+    if (!response.ok) throw new Error(await message(response, '生成求职信失败'))
+    applyCoverLetter(await response.json())
+    coverNotice.value = '已生成草稿，可修改标题和正文后保存'
+  } catch (cause) {
+    coverError.value = coverLetterErrorText(cause instanceof Error ? cause.message : '生成求职信失败')
+  } finally {
+    coverGenerating.value = false
+  }
+}
+
+/** 保存只 PATCH 改动字段；404/400 由后端 detail 透出，内联显示。 */
+async function saveCoverLetter() {
+  const letter = coverLetter.value
+  if (!letter || coverSaving.value) return
+  // 后端 title/content 最小长度 1；先在前端拦空值，避免把 400 当网络错误看。
+  if (!coverTitle.value.trim() || !coverContent.value.trim()) {
+    coverError.value = '标题和正文不能为空'
+    return
+  }
+  const patch = coverLetterPatch(letter, coverTitle.value, coverContent.value)
+  if (!Object.keys(patch).length) {
+    coverNotice.value = '标题和正文都没有改动'
+    return
+  }
+  coverSaving.value = true
+  coverError.value = ''
+  coverNotice.value = ''
+  try {
+    const response = await fetch(`/api/cover-letters/${letter.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+    if (!response.ok) throw new Error(await message(response, '保存求职信失败'))
+    // 契约未承诺 PATCH 一定回包；不回包时用本地值合并，避免保存成功却报错。
+    const updated: CoverLetter | null = await response.json().catch(() => null)
+    applyCoverLetter(updated || { ...letter, title: coverTitle.value, content: coverContent.value })
+    coverNotice.value = '已保存'
+  } catch (cause) {
+    coverError.value = coverLetterErrorText(cause instanceof Error ? cause.message : '保存求职信失败')
+  } finally {
+    coverSaving.value = false
+  }
+}
+
 onMounted(() => {
   void load()
   void loadStats()
@@ -353,6 +447,7 @@ onMounted(() => {
                 <span v-if="application.channel">渠道：{{ application.channel }}</span>
                 <a v-if="application.document_id" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF</a>
                 <span v-else class="missing">待补材料</span>
+                <button type="button" class="link" @click="openCoverLetter(application)">求职信</button>
                 <button type="button" class="link" @click="expandedId = expandedId === application.id ? '' : application.id">
                   {{ expandedId === application.id ? '收起历史' : `历史 ${application.events.length}` }}
                 </button>
@@ -382,6 +477,55 @@ onMounted(() => {
         </section>
       </div>
     </template>
+
+    <!-- 求职信抽屉：复用投递页，不新增路由；入口在每张投递卡片。 -->
+    <el-drawer v-model="coverVisible" title="求职信" size="min(560px, 92vw)">
+      <template v-if="coverApp">
+        <p class="cover-sub">{{ jobTitle(coverApp) }}</p>
+        <el-skeleton v-if="coverState === 'loading'" :rows="6" animated />
+        <el-alert v-else-if="coverState === 'error'" type="error" :closable="false" show-icon :title="coverError">
+          <el-button text type="primary" @click="openCoverLetter(coverApp)">重新加载</el-button>
+        </el-alert>
+        <div v-else-if="coverState === 'empty'" class="cover-empty">
+          <el-empty description="这条投递还没有求职信" :image-size="72" />
+          <el-button type="primary" :loading="coverGenerating" @click="generateCoverLetter">生成求职信</el-button>
+          <p class="hint">只基于已确认简历与岗位要求起草；生成后仍是草稿，需你修改并保存。</p>
+        </div>
+        <template v-else-if="coverLetter">
+          <div class="cover-head">
+            <el-tag :type="canEditCoverLetter(coverLetter.status) ? 'warning' : 'info'" effect="plain">
+              {{ coverLetter.status === 'draft' ? '草稿' : coverLetter.status }}
+            </el-tag>
+            <span v-if="!canEditCoverLetter(coverLetter.status)" class="hint">仅草稿可编辑，此版本只读。</span>
+          </div>
+          <label class="field">标题
+            <el-input v-model="coverTitle" maxlength="200" :disabled="!canEditCoverLetter(coverLetter.status)" />
+          </label>
+          <label class="field">正文
+            <el-input v-model="coverContent" type="textarea" :rows="12" class="cover-body" :disabled="!canEditCoverLetter(coverLetter.status)" />
+          </label>
+          <p v-if="coverError" class="cover-error" role="alert">{{ coverError }}</p>
+          <p v-if="coverNotice" class="notice" role="status">{{ coverNotice }}</p>
+          <section v-if="coverLetter.paragraphs?.length" class="cover-sources" aria-label="段落引用">
+            <h3>段落引用</h3>
+            <ol>
+              <li v-for="(paragraph, index) in coverLetter.paragraphs" :key="index">
+                <span class="cover-index">{{ index + 1 }}</span>
+                <div>
+                  <p class="cover-paragraph">{{ paragraph.text }}</p>
+                  <small>引用条目 {{ paragraphSources(paragraph).items }} · 引用要求 {{ paragraphSources(paragraph).requirements }}</small>
+                </div>
+              </li>
+            </ol>
+            <p class="hint">引用编号在生成时固定，不可编辑；改正文不会自动重算引用。</p>
+          </section>
+        </template>
+      </template>
+      <template #footer>
+        <el-button @click="coverVisible = false">关闭</el-button>
+        <el-button v-if="coverLetter && canEditCoverLetter(coverLetter.status)" type="primary" :loading="coverSaving" @click="saveCoverLetter">保存</el-button>
+      </template>
+    </el-drawer>
   </section>
 </template>
 
@@ -438,6 +582,20 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: #9fbfae; flex: 0 0 auto; }
 .timeline strong { display: block; font-size: 13px; color: #2d3e34; }
 .timeline small { color: #7a8a80; font-size: 12px; }
+/* 求职信抽屉：正文用衬线体，让“信”读起来像信，而不是又一块后台表单。 */
+.cover-sub { margin: 0 0 14px; color: #6a7a70; font-size: 12.5px; overflow-wrap: anywhere; }
+.cover-empty { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.cover-empty .hint { max-width: 24em; }
+.cover-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.cover-body :deep(.el-textarea__inner) { font-family: "Songti SC", "SimSun", Georgia, serif; font-size: 15px; line-height: 1.75; }
+.cover-error { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: #fdecec; color: #8e302d; font-size: 13px; }
+.cover-sources { margin-top: 18px; padding-top: 14px; border-top: 1px dashed #dbe3dc; }
+.cover-sources h3 { margin: 0 0 10px; font-size: 14px; color: #33463b; }
+.cover-sources ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.cover-sources li { display: flex; gap: 10px; align-items: flex-start; }
+.cover-index { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; background: #eef6f1; color: #28664f; font-size: 12px; line-height: 22px; text-align: center; }
+.cover-paragraph { margin: 0; color: #3f5147; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.cover-sources small { display: block; margin-top: 4px; color: #7a8a80; font-size: 12px; }
 @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .page-head { flex-direction: column; } .status-edit { grid-template-columns: 1fr; } .funnel { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stats-grid { grid-template-columns: 1fr; } }
 </style>

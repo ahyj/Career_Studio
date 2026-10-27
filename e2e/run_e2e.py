@@ -12,6 +12,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -211,7 +212,7 @@ def main() -> int:
             assert card.count() == 1
             card.locator(".status-edit .el-button").click()
             page.wait_for_function("() => document.querySelector('.notice')?.innerText.includes('已更新为')", timeout=15000)
-            card.locator("button.link").click()
+            card.get_by_role("button", name=re.compile("^历史")).click()
             page.wait_for_timeout(500)
             assert page.locator(".timeline li").count() >= 2
 

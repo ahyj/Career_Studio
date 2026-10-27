@@ -156,6 +156,27 @@ class ApplicationEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); from_status: Mapped[str|None] = mapped_column(String(20), nullable=True); to_status: Mapped[str] = mapped_column(String(20)); note: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class CoverLetter(Base):
+    """求职信草稿（V1.5 FUT-11）：绑定一条投递及其岗位/简历版本。
+
+    paragraphs 逐段保存来源 ID，便于前端标注“这句来自哪条经历/要求”；
+    content 是用户可整体编辑的全文，两者分开保存，允许只改全文不重排段落。
+    只允许 draft 编辑；本轮不做确认/导出，避免提前实现未批准范围。
+    """
+    __tablename__ = "cover_letters"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    owner_id: Mapped[str] = mapped_column(String(64), index=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    job_version_id: Mapped[str] = mapped_column(ForeignKey("job_versions.id"))
+    resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str] = mapped_column(Text)
+    paragraphs: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class AuditEvent(Base):
     """账号级审计事件（导出/注销）。
 

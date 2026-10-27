@@ -24,6 +24,7 @@ from app.models import (
     Application,
     ApplicationEvent,
     AuditEvent,
+    CoverLetter,
     Document,
     File,
     FileText,
@@ -193,7 +194,7 @@ def _assert_cleared(db: Session, owner: str) -> None:
     scoped = (
         Workspace, File, FileText, Task, Resume, ResumeVersion, ResumeItem,
         Job, JobVersion, JobRequirement, Match, AIPreparation, AIRun,
-        Document, Application, ApplicationEvent, Notification,
+        Document, Application, ApplicationEvent, CoverLetter, Notification,
     )
     for model in scoped:
         if db.query(model).filter_by(owner_id=owner).count():
@@ -214,6 +215,8 @@ def _delete_account_rows(db: Session, user: User, preserve_task_id: str | None =
     owner = user.id
     storage_keys = [row.storage_key for row in db.query(File).filter_by(owner_id=owner).all()]
     try:
+        # 求职信外键指向 applications/版本，必须先于投递与版本删除，否则外键拒绝。
+        db.query(CoverLetter).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(ApplicationEvent).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(Application).filter_by(owner_id=owner).delete(synchronize_session=False)
         run_ids = select(AIRun.id).where(AIRun.owner_id == owner)

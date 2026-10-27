@@ -10,9 +10,16 @@ client = TestClient(app)
 
 
 def _clear_queue() -> None:
-    """清掉其它用例遗留的 queued 任务，保证 run_once 领取的就是本用例创建的任务。"""
+    """清掉其它用例遗留的队列任务，保证 run_once 领取的就是本用例创建的任务。
+
+    running 也一并取消：claim() 会把租约过期的 running 重新入队，全套件运行超过
+    30s 租约后，早先用例留下的 running 任务会插到本用例任务前面，断言就会落到
+    别的通知上。测试里没有并发 Worker，取消 running 不影响真实执行。
+    """
     with SessionLocal() as session:
-        session.query(Task).filter_by(status="queued").update({"status": "cancelled"}, synchronize_session=False)
+        session.query(Task).filter(Task.status.in_(["queued", "running"])).update(
+            {"status": "cancelled", "lease_until": None}, synchronize_session=False
+        )
         session.commit()
 
 
@@ -38,7 +45,7 @@ def test_task_success_writes_summary_without_content():
 
     assert run_once() is True
     rows = client.get("/api/notifications").json()
-    row = next(item for item in rows if item["kind"] == "task_succeeded")
+    row = next(item for item in rows if item["kind"] == "task_succeeded" and "extract_file" in (item["body"] or ""))
     assert row["title"]
     assert "extract_file" in row["body"]
     assert "机密正文" not in row["body"] and "机密正文" not in row["title"]
