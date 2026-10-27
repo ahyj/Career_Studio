@@ -16,13 +16,16 @@ AI 生产路径固定为 **Dify + 云模型**；AI 只产出候选，必须经�
 
 ## 技术栈
 
-Vue 3 + TypeScript + Vite + Element Plus + Pinia/TanStack Query · FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic · SQLite（WAL）· Jinja2 + Playwright（Chromium 内核）· Dify。
+Vue 3 + TypeScript + Vite + Element Plus + Pinia/TanStack Query · FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic · PostgreSQL 18（V1.1 起；pytest 仍用临时 SQLite）· Jinja2 + Playwright（Chromium 内核）· Dify。
 
 ## 快速开始（Windows 本机）
 
 前置：Python 3.12 + [uv](https://docs.astral.sh/uv/)、Node.js 22 + pnpm。
 
 ```powershell
+# 0) 配置根目录 .env（DATABASE_URL 指向本机 PostgreSQL；测试仍用临时 SQLite）
+# DATABASE_URL=postgresql+psycopg://postgres:***@127.0.0.1:5432/career_studio
+
 # 1) 后端依赖 + 迁移（Alembic 是唯一建表路径）
 cd backend
 uv sync --extra test
@@ -52,8 +55,15 @@ pnpm dev
 
 复制 `.env.example` 为 `.env`（已被 `.gitignore` 忽略），按需填写：
 
-- `DATABASE_URL`、`STORAGE_DIR`、`OWNER_ID`
+- `DATABASE_URL`（V1.1 起为 `postgresql+psycopg://...`）、`STORAGE_DIR`、`OWNER_ID`
 - Dify：`DIFY_BASE_URL`、`DIFY_SUGGEST_API_KEY`、`DIFY_SUGGEST_VERSION`、`DIFY_SUGGEST_PUBLISHED`、`DIFY_SUGGEST_EVALUATED`；审计同理 `DIFY_AUDIT_*`
+
+已有 SQLite 数据迁移到 PostgreSQL：
+
+```powershell
+cd backend
+uv run python scripts/migrate_sqlite_to_postgres.py --target "$env:DATABASE_URL" --yes
+```
 
 密钥只放后端环境变量，不进代码/文档/前端；设置页只显示“是否已配置/发布/评估”，不下发密钥。
 

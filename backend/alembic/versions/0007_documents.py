@@ -1,4 +1,4 @@
-﻿"""Step 5 文档渲染：模板、模板版本、PDF 文档记录。
+"""Step 5 文档渲染：模板、模板版本、PDF 文档记录。
 
 为什么三张表一起建：模板（名称）→ 模板版本（HTML/CSS/布局，发布后只读）→
 文档（引用 confirmed 简历版本 + 模板版本 + 生成文件）是同一条渲染链，缺一张
@@ -126,7 +126,7 @@ def upgrade():
         sa.Column("layout", sa.String(20), nullable=False),
         sa.Column("html", sa.Text(), nullable=False),
         sa.Column("css", sa.Text(), nullable=False),
-        sa.Column("published", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("published", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("template_id", "number", name="uq_template_versions_template_number"),
     )

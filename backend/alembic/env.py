@@ -7,11 +7,16 @@
 - script_location/prepend_sys_path 使用 %(here)s，避免依赖执行目录。
 """
 from logging.config import fileConfig
+import os
 from alembic import context
 from app.db.session import Base
 from app.models import *
 config=context.config
 if config.config_file_name and config.get_section("loggers"): fileConfig(config.config_file_name)
+# 迁移目标以环境变量 DATABASE_URL 为准（.env 已由 config 加载），
+# alembic.ini 里的 SQLite URL 只作为无环境变量时的本地兜底。
+if os.getenv("DATABASE_URL"):
+    config.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
 target_metadata=Base.metadata
 def run_migrations_offline():
     context.configure(url=config.get_main_option("sqlalchemy.url"),target_metadata=target_metadata,literal_binds=True,compare_type=True)

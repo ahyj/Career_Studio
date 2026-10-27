@@ -267,3 +267,13 @@
 - 真实 WF-04+A6 账本证据：`tokens=6049`、`engine_run_id=c362aca7...`、`input_hash=47ed03ce...`、`prompt_set_version=suggest_v1@2026-10-23`；本轮 A6 全阻断，按 fail-closed 拒绝。
 - 验证：`pytest` **150 passed**；前端 tsc/vitest/build 全绿；两个独立 subagent（评审/真实 smoke）都在返回前失败，未形成第三方报告。
 - 安全：`.env.example` 曾在 `75b6f8a` 带入 suggest Key（未 push），已在 `f876127` 清空；建议轮换。
+
+## V1.1 准备：侧栏固定 + PostgreSQL 迁移 + 清理（2026-10-27）
+
+- 侧栏：`App.vue` 拆分滚动容器；桌面主内容滚动时 aside 固定；窄屏回块布局；tsc/build 通过，headless 实测 aside top 不变。
+- PostgreSQL：根 `.env` 切到本机 PostgreSQL 18（库 `career_studio`）；新增 psycopg 依赖、Alembic 读 `DATABASE_URL`、`0007` boolean 默认值改 `sa.false()`；新增 `scripts/migrate_sqlite_to_postgres.py`（dry-run/备份/FK 顺序/自引用拓扑/逐表校验/脱敏）。
+- 实际迁移：停 API 后 `alembic upgrade head` + 迁移脚本；22 张表、516 行、21 张业务表逐表一致；`resumes=73/jobs=19/matches=27/files=18/ai_runs=4`；模板保留 seed 行。
+- 切 PG 重启后：`/health`、`/api/overview`、`/api/jobs`、`/api/resumes`、`/api/files`、`/api/documents`、`/api/applications`、`/api/meta` 均 200；Vite 代理同样 200。
+- 清理：旧根 SQLite、step4 调试库、根 storage、4 个孤儿上传文件、pytest/Vite 缓存、`frontend/dist`、`__pycache__` 已删；当前开发库与 18 个被引用上传保留；保留一份迁移前 SQLite 备份。
+- 验证：pytest 150 passed；前端 tsc/build 通过；源 SQLite 未删除/未改。
+- 遗留：`index.html` viewport meta；源库 `ai_runs.duration_ms` 历史漂移（迁移写 NULL）。
