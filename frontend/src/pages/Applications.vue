@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElDrawer, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDrawer, ElEmpty, ElInput, ElOption, ElRadioButton, ElRadioGroup, ElSelect, ElSkeleton, ElTag } from 'element-plus'
 import { canEditCoverLetter, coverLetterErrorText, coverLetterPatch, latestCoverLetter, paragraphSources, type CoverLetter } from './coverLetter'
 import { canEditInterviewPrep, evidenceCount, interviewPrepErrorText, interviewPrepPatch, parseWeaknesses, weaknessText, type InterviewPrep, type InterviewQuestion } from './interviewPrep'
 
@@ -366,6 +366,8 @@ function applyInterviewPrep(row: InterviewPrep) {
       result: question.star?.result || '',
     },
     need_fact: Boolean(question.need_fact),
+    // 用户标注不是 AI 事实判断；旧数据缺字段时给待标注，不假装已准备。
+    practice_status: question.practice_status || 'todo',
   }))
   prepWeaknesses.value = weaknessText(row.weaknesses || [])
   prepState.value = 'success'
@@ -698,6 +700,12 @@ onMounted(() => {
                   />
                 </label>
                 <div class="prep-meta">
+                  <el-radio-group v-model="item.practice_status" size="small" :disabled="!canEditInterviewPrep(prep.status)" aria-label="练习标注">
+                    <el-radio-button value="todo">待标注</el-radio-button>
+                    <el-radio-button value="cannot">不会</el-radio-button>
+                    <el-radio-button value="need_fact">需补事实</el-radio-button>
+                    <el-radio-button value="ready">已准备</el-radio-button>
+                  </el-radio-group>
                   <el-tag v-if="item.need_fact" type="warning" effect="light" size="small">需补事实</el-tag>
                   <span class="prep-evidence">证据 {{ evidenceCount(item) }} 条</span>
                 </div>
@@ -817,6 +825,7 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .prep-body .field span { font-size: 12px; color: #61746a; }
 .prep-body :deep(.el-textarea__inner) { font-size: 13px; line-height: 1.6; }
 .prep-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.prep-meta :deep(.el-radio-group) { flex-wrap: wrap; }
 .prep-evidence { color: #7a8a80; font-size: 12px; }
 .star { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; padding: 10px; border-radius: 8px; background: #f2f7f3; }
 .star-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: start; }

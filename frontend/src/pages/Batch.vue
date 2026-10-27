@@ -20,6 +20,8 @@ const message = ref('')
 const error = ref('')
 const importResult = ref<{ created: BatchJobResult[]; failed: Array<{ index: number; error: string }> }>()
 const matchResult = ref<{ matches: BatchMatchResult[]; failed: Array<{ index: number; error: string }> }>()
+// 批量结果只影响展示顺序；接口返回顺序即用户勾选顺序，不重算匹配。
+const sortMode = ref<'input' | 'title'>('input')
 
 const confirmedResumes = computed(() =>
   resumes.value.flatMap((resume) => resume.versions.filter((v) => v.status === 'confirmed').map((v) => ({ ...v, resumeTitle: resume.title }))),
@@ -27,6 +29,12 @@ const confirmedResumes = computed(() =>
 const confirmedJobs = computed(() =>
   jobs.value.flatMap((job) => job.versions.filter((v) => v.status === 'confirmed').map((v) => ({ ...v, jobTitle: job.title }))),
 )
+const jobTitleById = computed(() => new Map(confirmedJobs.value.map((item) => [item.id, item.jobTitle])))
+const sortedMatches = computed(() => {
+  const rows = [...(matchResult.value?.matches || [])]
+  if (sortMode.value === 'title') rows.sort((a, b) => (jobTitleById.value.get(a.job_version_id) || '').localeCompare(jobTitleById.value.get(b.job_version_id) || '', 'zh-CN'))
+  return rows
+})
 
 async function load() {
   const [jobsResponse, resumesResponse] = await Promise.all([fetch('/api/jobs'), fetch('/api/resumes')])
@@ -127,8 +135,15 @@ onMounted(() => { void load() })
           </el-select>
         </label>
         <el-button type="primary" :loading="matching" :disabled="!resumeVersionId || !selected.length" @click="batchMatch">生成匹配报告</el-button>
-        <ul v-if="matchResult?.matches.length" class="result-list">
-          <li v-for="item in matchResult.matches" :key="item.match_id"><el-tag size="small" type="success" effect="plain">匹配</el-tag> {{ item.match_id }}</li>
+        <p class="cost-hint">成本：本页批量匹配使用确定性规则，不调用 Dify，预计 0 次 AI 请求。</p>
+        <label v-if="matchResult?.matches.length" class="field">结果排序
+          <el-select v-model="sortMode" size="small">
+            <el-option label="输入顺序" value="input" />
+            <el-option label="按岗位标题" value="title" />
+          </el-select>
+        </label>
+        <ul v-if="sortedMatches.length" class="result-list">
+          <li v-for="item in sortedMatches" :key="item.match_id"><el-tag size="small" type="success" effect="plain">匹配</el-tag> {{ jobTitleById.get(item.job_version_id) || item.match_id }}</li>
         </ul>
         <p v-if="matchResult?.failed.length" class="error-line">失败 {{ matchResult.failed.length }} 条：{{ matchResult.failed.map((x) => x.error).join('、') }}</p>
       </section>
@@ -148,5 +163,6 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .field { display: grid; gap: 6px; color: #3f5147; font-size: 13px; font-weight: 600; }
 .result-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: #52645a; font-size: 12.5px; word-break: break-all; }
 .error-line { margin: 0; color: #8e302d; font-size: 12.5px; }
+.cost-hint { margin: 0; color: #5d6d63; font-size: 12px; line-height: 1.5; }
 @media (max-width: 760px) { .panels { grid-template-columns: 1fr; } }
 </style>

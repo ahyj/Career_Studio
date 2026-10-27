@@ -34,19 +34,31 @@ db_path = temp_root / "e2e.db"
 storage = temp_root / "storage"
 
 env = os.environ.copy()
+# 默认强制关闭 Dify：CI/日常 E2E 只验证确定性 fallback，不访问外部模型。
+# E2E_REAL_DIFY=1 时从根 .env 读取 DIFY_*，用于手动浏览器 AI smoke；CI 永不设置。
+REAL_DIFY = os.getenv("E2E_REAL_DIFY") == "1"
+if REAL_DIFY:
+    from dotenv import dotenv_values
+
+    for key, value in dotenv_values(ROOT / ".env").items():
+        if key.startswith("DIFY_"):
+            env[key] = value or ""
+else:
+    env.update({
+        "DIFY_BASE_URL": "",
+        "DIFY_SUGGEST_API_KEY": "",
+        "DIFY_AUDIT_API_KEY": "",
+    })
+    for name in ("DIFY_SUGGEST_VERSION", "DIFY_AUDIT_VERSION"):
+        env[name] = ""
 env.update({
     "DATABASE_URL": f"sqlite:///{db_path.as_posix()}",
     "STORAGE_DIR": str(storage),
     "OWNER_ID": "local-owner",
     "AI_PROVIDER": "dify",
-    "DIFY_BASE_URL": "",
-    "DIFY_SUGGEST_API_KEY": "",
-    "DIFY_AUDIT_API_KEY": "",
     # Vite 开发代理默认指向 8000；E2E 显式指向自己的临时 API，避免误打真实开发库。
     "VITE_API_TARGET": API,
 })
-for name in ("DIFY_SUGGEST_VERSION", "DIFY_AUDIT_VERSION"):
-    env[name] = ""
 
 os.environ.update({key: env[key] for key in ("DATABASE_URL", "STORAGE_DIR", "OWNER_ID", "AI_PROVIDER")})
 
@@ -215,6 +227,27 @@ def main() -> int:
             card.get_by_role("button", name=re.compile("^历史")).click()
             page.wait_for_timeout(500)
             assert page.locator(".timeline li").count() >= 2
+            # FUT-11 浏览器冒烟：打开求职信，空态时生成；AI 关闭走模板，开启走真实 Dify。
+            card.get_by_role("button", name="求职信").click()
+            page.wait_for_timeout(600)
+            cover_generate = page.get_by_role("button", name="生成求职信")
+            if cover_generate.count():
+                cover_generate.click()
+            page.wait_for_selector(".cover-body", timeout=30000)
+            assert page.locator(".cover-body").input_value().strip()
+            page.get_by_role("button", name="关闭").click()
+            # FUT-12 浏览器冒烟：生成/打开面试准备，四个用户标注可点，保存后仍在。
+            card.get_by_role("button", name="面试准备").click()
+            page.wait_for_timeout(600)
+            generate = page.get_by_role("button", name="生成面试准备")
+            if generate.count():
+                generate.click()
+            page.wait_for_selector(".prep-question", timeout=15000)
+            assert page.locator(".prep-question .el-radio-button").count() >= 4
+            page.locator(".prep-question").first.get_by_text("不会", exact=True).click()
+            page.get_by_role("button", name="保存").click()
+            page.wait_for_function("() => [...document.querySelectorAll('.notice')].some((el) => el.innerText.includes('已保存'))", timeout=15000)
+            page.get_by_role("button", name="关闭").click()
 
         def settings() -> None:
             page.goto(WEB + "/settings", wait_until="networkidle")

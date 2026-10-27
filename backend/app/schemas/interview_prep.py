@@ -6,6 +6,7 @@
 - 不做 status 输入：当前版本不提供确认，状态由服务端固定为 draft。
 """
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +27,8 @@ class InterviewQuestionIn(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list, max_length=50)
     star: InterviewStarIn = Field(default_factory=InterviewStarIn)
     need_fact: bool = False
+    # 用户自己的练习标注，不是 AI 判断；todo 表示还没看。
+    practice_status: Literal["todo", "cannot", "need_fact", "ready"] = "todo"
 
 
 class InterviewPrepUpdateIn(BaseModel):

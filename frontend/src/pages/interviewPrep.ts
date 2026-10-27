@@ -13,11 +13,15 @@ export type InterviewStar = {
 }
 
 /** 单个面试问题；evidence_ids 只读：前端只展示数量，保存时原样回传，不提供编辑入口。 */
+export type PracticeStatus = 'todo' | 'cannot' | 'need_fact' | 'ready'
+
 export type InterviewQuestion = {
   question: string
   evidence_ids: string[]
   star: InterviewStar
   need_fact: boolean
+  // 用户自己的练习标注；默认 todo，不在前端推断“不会”。
+  practice_status?: PracticeStatus
 }
 
 /** 后端返回的面试准备；本轮只有 draft，不提供 confirmed 入口。 */
@@ -40,6 +44,18 @@ export type InterviewPrepPatch = {
 /** 只有 draft 可编辑；后端当前不产生其他状态，前端也不提供确认动作。 */
 export function canEditInterviewPrep(status: string) {
   return status === 'draft'
+}
+
+/** 四个练习标注的中文文案；颜色只做辅助，语义靠文字。 */
+export const PRACTICE_STATUS_OPTIONS: Array<{ value: PracticeStatus; label: string }> = [
+  { value: 'todo', label: '待标注' },
+  { value: 'cannot', label: '不会' },
+  { value: 'need_fact', label: '需补事实' },
+  { value: 'ready', label: '已准备' },
+]
+
+export function practiceStatusLabel(status?: PracticeStatus) {
+  return PRACTICE_STATUS_OPTIONS.find((item) => item.value === (status || 'todo'))?.label || '待标注'
 }
 
 /** 证据只显示条数，不把内部 ID 渲染给用户。 */
@@ -75,6 +91,7 @@ function normalizeQuestion(question: InterviewQuestion): InterviewQuestion {
       result: question.star?.result || '',
     },
     need_fact: Boolean(question.need_fact),
+    practice_status: question.practice_status || 'todo',
   }
 }
 

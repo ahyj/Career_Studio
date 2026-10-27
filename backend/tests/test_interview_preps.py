@@ -98,6 +98,9 @@ def test_generate_interview_prep_questions_star_and_evidence():
         assert question["question"].strip()
         assert set(question["star"]) == {"situation", "task", "action", "result"}
         assert isinstance(question["need_fact"], bool)
+        # 用户标注默认由 need_fact 推导，不是 AI 结论。
+        assert question["practice_status"] in {"todo", "need_fact"}
+        assert (question["practice_status"] == "need_fact") == question["need_fact"]
         assert set(question["evidence_ids"]) <= allowed
         used_items |= set(question["evidence_ids"]) & item_ids
         used_requirements |= set(question["evidence_ids"]) & requirement_ids
@@ -157,6 +160,8 @@ def test_update_draft_questions_and_weaknesses():
             "result": "",
         },
         "need_fact": True,
+        # 用户可把问题标为“不会”；PATCH 后 GET 必须保留，不能被重新生成覆盖。
+        "practice_status": "cannot",
     }
     patched = client.patch(
         f"/api/interview-preps/{prep_id}",
@@ -164,7 +169,9 @@ def test_update_draft_questions_and_weaknesses():
     )
     assert patched.status_code == 200, patched.text
     assert patched.json()["questions"][0]["question"] == question["question"]
+    assert patched.json()["questions"][0]["practice_status"] == "cannot"
     assert patched.json()["weaknesses"] == ["需要补充真实结果"]
+    assert client.get(f"/api/interview-preps/{prep_id}").json()["questions"][0]["practice_status"] == "cannot"
 
     bad = client.patch(
         f"/api/interview-preps/{prep_id}",

@@ -16,6 +16,7 @@ function question(overrides: Partial<InterviewQuestion> = {}): InterviewQuestion
     evidence_ids: ['item-1'],
     star: { situation: '项目背景', task: '负责范围', action: '具体动作', result: '量化结果' },
     need_fact: false,
+    practice_status: 'todo',
     ...overrides,
   }
 }
@@ -59,7 +60,13 @@ describe('interviewPrepPatch', () => {
       evidence_ids: ['item-1'],
       star: { situation: '项目背景', task: '负责范围', action: '具体动作', result: '量化结果' },
       need_fact: false,
+      practice_status: 'todo',
     })
+  })
+
+  it('练习标注变化进入 PATCH，且保留用户标注', () => {
+    const patch = interviewPrepPatch(prep(), [question({ practice_status: 'cannot' })], ['缺少结果'])
+    expect(patch.questions?.[0].practice_status).toBe('cannot')
   })
 
   it('只改缺口时只提交 weaknesses，并去空行', () => {

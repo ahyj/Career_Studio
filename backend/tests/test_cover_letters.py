@@ -19,6 +19,7 @@ from app.db.session import SessionLocal
 from app.integrations.dify import MockDifyClient
 from app.main import app
 from app.models import Application, CoverLetter, Job, JobVersion, Resume, ResumeVersion
+from app.services import cover_letters as cover_service
 from app.services.cover_letters import (
     generate_cover_letter,
     get_cover_letter,
@@ -319,6 +320,20 @@ class _FixedClient:
 def _generate_via_service(application_id: str, client) -> dict:
     with SessionLocal() as session:
         return serialize_cover_letter(generate_cover_letter(session, "local-owner", application_id, client=client))
+
+
+def test_cover_letter_falls_back_when_content_audit_blocks(monkeypatch):
+    """场景：A6-CONTENT 判定 blocked；预期丢弃 AI 段落、回退模板并保留审计原因。"""
+    _configure_cover(monkeypatch)
+    monkeypatch.setattr(cover_service, "audit_content", lambda *args, **kwargs: ("blocked", ["出现无来源事实"]))
+    _resume, _job, application = _sample_application()
+
+    body = _generate_via_service(application["id"], MockDifyClient())
+
+    assert "出现无来源事实" in body["warnings"]
+    assert "ai_fallback" in body["warnings"]
+    assert body["paragraphs"][0]["text"] == "尊敬的招聘负责人："
+    assert all("Mock" not in paragraph["text"] for paragraph in body["paragraphs"])
 
 
 def test_cover_letter_uses_mock_dify_when_configured(monkeypatch):

@@ -8,6 +8,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -e './backend[test]'
+      # 轻量 lint：语法/导入编译检查；不引入额外 lint 依赖。
+      - run: python -m compileall -q backend/app backend/tests
       # PDF 浏览器用例需要系统 Edge/Chrome；Linux CI 无浏览器时这些用例会 skip，
       # 其余后端测试照常执行（AI 全部走 Mock，不访问真实 Dify）。
       - run: python -m pytest backend/tests -q

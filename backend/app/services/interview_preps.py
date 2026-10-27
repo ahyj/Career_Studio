@@ -42,7 +42,14 @@ def _star(situation: str = "", task: str = "", action: str = "", result: str = "
 
 
 def _question(text: str, evidence_ids: list[str], star: dict, need_fact: bool) -> dict:
-    return {"question": text, "evidence_ids": evidence_ids, "star": star, "need_fact": need_fact}
+    # 生成时直接给出用户可继续修改的初始标注：缺事实才标 need_fact，其余待标注。
+    return {
+        "question": text,
+        "evidence_ids": evidence_ids,
+        "star": star,
+        "need_fact": need_fact,
+        "practice_status": "need_fact" if need_fact else "todo",
+    }
 
 
 def _star_gap(label: str, star: dict) -> str | None:
