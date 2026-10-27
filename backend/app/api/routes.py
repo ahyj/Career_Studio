@@ -33,6 +33,7 @@ from app.services.matching import create_match, get_match, list_jobs, list_match
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
+from app.services.application_stats import application_stats
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
 from app.services.render import render_preview
 from app.services.resume_extract import create_resume_draft_from_text
@@ -716,6 +717,11 @@ def create_application_route(payload: ApplicationCreateIn, session: Session = De
 def list_applications_route(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """按创建时间倒序列出投递记录（含事件历史）。"""
     return [serialize_application(application) for application in list_applications(session, owner)]
+
+@router.get("/applications/stats")
+def application_stats_route(session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """V1.5 FUT-10：只读投递漏斗/渠道/阶段耗时；不返回备注/正文。"""
+    return application_stats(session, owner)
 
 @router.get("/applications/{aid}", response_model=ApplicationOut)
 def read_application(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):

@@ -23,6 +23,15 @@ type Application = {
   updated_at: string
   events: Event[]
 }
+type Stats = {
+  sample_size: number
+  small_sample: boolean
+  current_counts: Record<string, number>
+  reached_counts: Record<string, number>
+  channels: Array<{ channel: string; total: number; in_progress: number; offer: number; rejected: number }>
+  stage_durations: Array<{ stage: string; average_days: number; samples: number }>
+  note: string
+}
 
 const STATUSES = [
   { value: 'pending', label: '待投递', type: 'info' },
@@ -53,6 +62,8 @@ const creating = ref(false)
 const filter = ref('')
 const expandedId = ref('')
 const statusEdits = ref<Record<string, { status: string; note: string }>>({})
+const stats = ref<Stats>()
+const statsError = ref('')
 
 const jobVersions = computed(() =>
   jobs.value.flatMap((job) => job.versions.filter((version) => version.status === 'confirmed').map((version) => ({ ...version, jobTitle: job.title }))),
@@ -173,7 +184,22 @@ function resetResumeFilter() {
   documentId.value = ''
 }
 
-onMounted(load)
+/** V1.5 FUT-10：独立只读统计；失败只影响统计卡片，不挡住投递列表。 */
+async function loadStats() {
+  try {
+    const response = await fetch('/api/applications/stats')
+    if (!response.ok) throw new Error(await message(response, '统计加载失败'))
+    stats.value = await response.json()
+    statsError.value = ''
+  } catch (cause) {
+    statsError.value = cause instanceof Error ? cause.message : '统计加载失败'
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadStats()
+})
 </script>
 
 <template>
@@ -193,6 +219,45 @@ onMounted(load)
     </el-alert>
 
     <template v-else>
+      <section v-if="stats" class="stats-panel" aria-label="投递统计">
+        <div class="stats-head">
+          <div>
+            <p class="kicker">V1.5 · 投递分析</p>
+            <h2>漏斗、渠道与阶段耗时</h2>
+          </div>
+          <el-tag effect="plain" round>样本 {{ stats.sample_size }} 条</el-tag>
+        </div>
+        <el-alert v-if="stats.small_sample" type="warning" :closable="false" show-icon title="样本少于 5 条，以下比例只作记录，不解读为趋势。" class="stats-alert" />
+        <div class="funnel">
+          <div v-for="status in FORWARD" :key="status" class="funnel-step">
+            <small>{{ statusMeta(status).label }}</small>
+            <strong>{{ stats.reached_counts[status] || 0 }}</strong>
+            <span>当前 {{ stats.current_counts[status] || 0 }}</span>
+          </div>
+        </div>
+        <div class="stats-grid">
+          <div class="stats-block">
+            <h3>渠道</h3>
+            <el-empty v-if="!stats.channels.length" description="暂无渠道数据" :image-size="48" />
+            <ul v-else class="stats-list">
+              <li v-for="row in stats.channels" :key="row.channel">
+                <span>{{ row.channel }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
+              </li>
+            </ul>
+          </div>
+          <div class="stats-block">
+            <h3>阶段平均耗时</h3>
+            <el-empty v-if="!stats.stage_durations.length" description="还没有完整的阶段事件" :image-size="48" />
+            <ul v-else class="stats-list">
+              <li v-for="row in stats.stage_durations" :key="row.stage">
+                <span>{{ row.stage.replace('->', ' → ') }}</span><small>{{ row.average_days }} 天 · {{ row.samples }} 条</small>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <p class="stats-note">{{ stats.note }}</p>
+        <p v-if="statsError" class="stats-error">{{ statsError }}</p>
+      </section>
       <div class="pipeline" role="group" aria-label="投递状态筛选">
         <button type="button" class="pipe-chip" :class="{ active: !filter }" @click="filter = ''">
           <span>全部</span><strong>{{ applications.length }}</strong>
@@ -274,6 +339,22 @@ onMounted(load)
 
 <style scoped>
 .applications { max-width: 1180px; }
+.stats-panel { margin-bottom: 18px; padding: 18px; border: 1px solid #dfe8e1; border-radius: 12px; background: #fff; }
+.stats-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.stats-head h2 { margin: 2px 0 0; font-size: 18px; color: #1f2d26; }
+.stats-alert { margin: 12px 0; }
+.funnel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
+.funnel-step { display: grid; gap: 3px; padding: 10px; border-radius: 8px; background: #f2f7f3; }
+.funnel-step small { color: #61746a; font-size: 12px; }
+.funnel-step strong { color: #1f5a42; font-size: 22px; line-height: 1; }
+.funnel-step span { color: #8a9a90; font-size: 11px; }
+.stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.stats-block h3 { margin: 0 0 8px; font-size: 14px; color: #33463b; }
+.stats-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.stats-list li { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid #eef3ef; color: #3f5147; font-size: 13px; }
+.stats-list small { color: #7a8a80; }
+.stats-note { margin: 12px 0 0; color: #7a8a80; font-size: 12px; line-height: 1.5; }
+.stats-error { margin: 8px 0 0; color: #8e302d; font-size: 12px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
 .kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
 h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; max-width: 20em; }
@@ -309,5 +390,5 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .timeline strong { display: block; font-size: 13px; color: #2d3e34; }
 .timeline small { color: #7a8a80; font-size: 12px; }
 @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
-@media (max-width: 620px) { .page-head { flex-direction: column; } .status-edit { grid-template-columns: 1fr; } }
+@media (max-width: 620px) { .page-head { flex-direction: column; } .status-edit { grid-template-columns: 1fr; } .funnel { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stats-grid { grid-template-columns: 1fr; } }
 </style>
