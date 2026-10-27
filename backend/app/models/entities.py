@@ -177,6 +177,26 @@ class CoverLetter(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class InterviewPrep(Base):
+    """面试准备草稿（V1.5 FUT-12）：绑定一条投递及其岗位/简历版本。
+
+    questions 每项保存问题、证据 ID、STAR 提纲与 need_fact 标记；证据 ID 只指向
+    该投递固定版本的 resume_items/job_requirements，不复制正文。weaknesses 只记录
+    需补事实的缺口，不预测面试结果。只允许 draft 编辑，本轮不做确认/导出。
+    """
+    __tablename__ = "interview_preps"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    owner_id: Mapped[str] = mapped_column(String(64), index=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    job_version_id: Mapped[str] = mapped_column(ForeignKey("job_versions.id"))
+    resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id"))
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    weaknesses: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class AuditEvent(Base):
     """账号级审计事件（导出/注销）。
 

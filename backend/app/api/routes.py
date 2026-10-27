@@ -19,6 +19,7 @@ from app.schemas.ai import AITestIn, ApplyIn, DecisionIn, PreparationIn, Prepara
 from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
 from app.schemas.cover_letter import CoverLetterOut, CoverLetterUpdateIn
+from app.schemas.interview_prep import InterviewPrepOut, InterviewPrepUpdateIn
 from app.schemas.compare_summary import CompareSummaryIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
@@ -35,6 +36,7 @@ from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queu
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
 from app.services import cover_letters as cover_letter_service
+from app.services import interview_preps as interview_prep_service
 from app.services.application_stats import application_stats
 from app.services.application_export import export_rows as application_export_rows, to_csv as applications_to_csv, to_xlsx as applications_to_xlsx
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
@@ -57,6 +59,12 @@ _COVER_LETTER_NOT_FOUND={"application_not_found","version_not_found","job_versio
 def err_cover_letter(exc):
     code=str(exc)
     err(code, 404 if code in _COVER_LETTER_NOT_FOUND else 400)
+
+# 面试准备错误映射：不存在/越权统一 404；版本未确认、非 draft、证据非法等业务错误 400。
+_INTERVIEW_PREP_NOT_FOUND={"application_not_found","version_not_found","job_version_not_found","interview_prep_not_found"}
+def err_interview_prep(exc):
+    code=str(exc)
+    err(code, 404 if code in _INTERVIEW_PREP_NOT_FOUND else 400)
 
 # ---- V1.1 认证（FUT-02）：公开注册/登录；会话 Cookie HttpOnly、SameSite=Lax。 ----
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -796,6 +804,55 @@ def update_cover_letter_route(lid: str, payload: CoverLetterUpdateIn, session: S
     except ValueError as exc:
         err_cover_letter(exc)
     return cover_letter_service.serialize_cover_letter(row)
+
+
+# ===== V1.5 FUT-12 面试准备 =====
+# 顺序要求：必须写在 /applications/{aid} 之前，先声明更具体的子路径，
+# 避免未来调整成通配路由时被单条投递路由抢先匹配。
+
+@router.post("/applications/{aid}/interview-preps", response_model=InterviewPrepOut)
+def generate_interview_prep_route(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """按投递固定引用的 confirmed 版本生成 draft 面试准备；每次调用新增一条历史。"""
+    try:
+        row = interview_prep_service.generate_interview_prep(session, owner, aid)
+    except ValueError as exc:
+        err_interview_prep(exc)
+    return interview_prep_service.serialize_interview_prep(row)
+
+
+@router.get("/applications/{aid}/interview-preps", response_model=list[InterviewPrepOut])
+def list_interview_preps_route(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """某条投递的面试准备历史，最新在前；投递不存在/越权 404。"""
+    try:
+        rows = interview_prep_service.list_interview_preps(session, owner, aid)
+    except ValueError as exc:
+        err_interview_prep(exc)
+    return [interview_prep_service.serialize_interview_prep(row) for row in rows]
+
+
+@router.get("/interview-preps/{pid}", response_model=InterviewPrepOut)
+def read_interview_prep(pid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """按 owner 读取单份面试准备；不存在/越权 404。"""
+    row = interview_prep_service.get_interview_prep(session, owner, pid)
+    if row is None:
+        err("interview_prep_not_found", 404)
+    return interview_prep_service.serialize_interview_prep(row)
+
+
+@router.patch("/interview-preps/{pid}", response_model=InterviewPrepOut)
+def update_interview_prep_route(pid: str, payload: InterviewPrepUpdateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """只允许编辑 draft 的问题/缺口；证据 ID 必须是该投递版本的条目/要求。"""
+    try:
+        row = interview_prep_service.update_interview_prep(
+            session,
+            owner,
+            pid,
+            [question.model_dump() for question in payload.questions] if payload.questions is not None else None,
+            payload.weaknesses,
+        )
+    except ValueError as exc:
+        err_interview_prep(exc)
+    return interview_prep_service.serialize_interview_prep(row)
 
 
 @router.get("/applications/{aid}", response_model=ApplicationOut)

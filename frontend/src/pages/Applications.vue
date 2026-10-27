@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElAlert, ElButton, ElDrawer, ElEmpty, ElInput, ElOption, ElSelect, ElSkeleton, ElTag } from 'element-plus'
 import { canEditCoverLetter, coverLetterErrorText, coverLetterPatch, latestCoverLetter, paragraphSources, type CoverLetter } from './coverLetter'
+import { canEditInterviewPrep, evidenceCount, interviewPrepErrorText, interviewPrepPatch, parseWeaknesses, weaknessText, type InterviewPrep, type InterviewQuestion } from './interviewPrep'
 
 /** 投递台：把“岗位版本 + 确认简历 + PDF”固化成投递记录，状态只追加历史。 */
 type JobVersion = { id: string; number: number; status: string; title: string }
@@ -48,6 +49,13 @@ const STATUSES = [
 ] as const
 const FORWARD = ['pending', 'applied', 'screening', 'assessment', 'interview', 'offer']
 const TERMINAL = ['rejected', 'withdrawn']
+// STAR 固定四项，顺序即讲述顺序；空字段显示“待补充”，不替用户编经历。
+const STAR_PARTS = [
+  { key: 'situation', label: '情境' },
+  { key: 'task', label: '任务' },
+  { key: 'action', label: '行动' },
+  { key: 'result', label: '结果' },
+] as const
 
 const state = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
 const error = ref('')
@@ -79,6 +87,17 @@ const coverTitle = ref('')
 const coverContent = ref('')
 const coverGenerating = ref(false)
 const coverSaving = ref(false)
+// V1.5 FUT-12：面试准备同样按投递懒加载，只在打开抽屉时请求。
+const prepApp = ref<Application | null>(null)
+const prepVisible = ref(false)
+const prepState = ref<'loading' | 'empty' | 'error' | 'success'>('loading')
+const prepError = ref('')
+const prepNotice = ref('')
+const prep = ref<InterviewPrep | null>(null)
+const prepQuestions = ref<InterviewQuestion[]>([])
+const prepWeaknesses = ref('')
+const prepGenerating = ref(false)
+const prepSaving = ref(false)
 
 const jobVersions = computed(() =>
   jobs.value.flatMap((job) => job.versions.filter((version) => version.status === 'confirmed').map((version) => ({ ...version, jobTitle: job.title }))),
@@ -89,6 +108,8 @@ const confirmedResumes = computed(() =>
 const readyDocuments = computed(() => documents.value.filter((document) => document.status === 'ready' && (!resumeVersionId.value || document.resume_version_id === resumeVersionId.value)))
 const filtered = computed(() => (filter.value ? applications.value.filter((application) => application.status === filter.value) : applications.value))
 const counts = computed(() => Object.fromEntries(STATUSES.map((status) => [status.value, applications.value.filter((application) => application.status === status.value).length])))
+// 编辑中的缺口以多行文本保存，计数要跟着输入实时变，不能再用服务端旧数组。
+const prepWeaknessList = computed(() => parseWeaknesses(prepWeaknesses.value))
 
 function statusMeta(value: string) {
   return STATUSES.find((status) => status.value === value) || { value, label: value, type: 'info' as const }
@@ -314,6 +335,97 @@ async function saveCoverLetter() {
   }
 }
 
+/** 面试准备：灌入可编辑副本；STAR/证据保持只读，只允许改问题文本与缺口清单。 */
+function applyInterviewPrep(row: InterviewPrep) {
+  prep.value = row
+  prepQuestions.value = (row.questions || []).map((question) => ({
+    question: question.question,
+    evidence_ids: [...(question.evidence_ids || [])],
+    star: {
+      situation: question.star?.situation || '',
+      task: question.star?.task || '',
+      action: question.star?.action || '',
+      result: question.star?.result || '',
+    },
+    need_fact: Boolean(question.need_fact),
+  }))
+  prepWeaknesses.value = weaknessText(row.weaknesses || [])
+  prepState.value = 'success'
+}
+
+/** 打开抽屉并拉历史；后端已按 created_at 倒序，直接取第一条，不再前端重排。 */
+async function openInterviewPrep(application: Application) {
+  prepApp.value = application
+  prepVisible.value = true
+  prepState.value = 'loading'
+  prepError.value = ''
+  prepNotice.value = ''
+  prep.value = null
+  try {
+    const response = await fetch(`/api/applications/${application.id}/interview-preps`)
+    if (!response.ok) throw new Error(await message(response, '面试准备加载失败'))
+    const list: InterviewPrep[] = await response.json()
+    if (list.length) applyInterviewPrep(list[0])
+    else prepState.value = 'empty'
+  } catch (cause) {
+    prepState.value = 'error'
+    prepError.value = interviewPrepErrorText(cause instanceof Error ? cause.message : '面试准备加载失败')
+  }
+}
+
+/** 生成只产出 draft；失败保留抽屉当前内容，错误内联显示。 */
+async function generateInterviewPrep() {
+  if (!prepApp.value || prepGenerating.value) return
+  prepGenerating.value = true
+  prepError.value = ''
+  prepNotice.value = ''
+  try {
+    const response = await fetch(`/api/applications/${prepApp.value.id}/interview-preps`, { method: 'POST' })
+    if (!response.ok) throw new Error(await message(response, '生成面试准备失败'))
+    applyInterviewPrep(await response.json())
+    prepNotice.value = '已生成练习提纲，可修改问题与事实缺口后保存'
+  } catch (cause) {
+    prepError.value = interviewPrepErrorText(cause instanceof Error ? cause.message : '生成面试准备失败')
+  } finally {
+    prepGenerating.value = false
+  }
+}
+
+/** 保存只 PATCH 改动字段；非 draft 直接拒绝，前端不提供确认动作。 */
+async function saveInterviewPrep() {
+  const row = prep.value
+  if (!row || prepSaving.value || !canEditInterviewPrep(row.status)) return
+  // 后端 question 最小长度 1；先拦空值，避免把 400 当网络错误看。
+  if (prepQuestions.value.some((question) => !question.question.trim())) {
+    prepError.value = '问题不能为空'
+    return
+  }
+  const patch = interviewPrepPatch(row, prepQuestions.value, parseWeaknesses(prepWeaknesses.value))
+  if (!Object.keys(patch).length) {
+    prepNotice.value = '问题和事实缺口都没有改动'
+    return
+  }
+  prepSaving.value = true
+  prepError.value = ''
+  prepNotice.value = ''
+  try {
+    const response = await fetch(`/api/interview-preps/${row.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+    if (!response.ok) throw new Error(await message(response, '保存面试准备失败'))
+    // 契约未承诺 PATCH 一定回包；不回包时用本地值合并，避免保存成功却报错。
+    const updated: InterviewPrep | null = await response.json().catch(() => null)
+    applyInterviewPrep(updated || { ...row, questions: prepQuestions.value, weaknesses: parseWeaknesses(prepWeaknesses.value) })
+    prepNotice.value = '已保存'
+  } catch (cause) {
+    prepError.value = interviewPrepErrorText(cause instanceof Error ? cause.message : '保存面试准备失败')
+  } finally {
+    prepSaving.value = false
+  }
+}
+
 onMounted(() => {
   void load()
   void loadStats()
@@ -448,6 +560,7 @@ onMounted(() => {
                 <a v-if="application.document_id" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF</a>
                 <span v-else class="missing">待补材料</span>
                 <button type="button" class="link" @click="openCoverLetter(application)">求职信</button>
+                <button type="button" class="link" @click="openInterviewPrep(application)">面试准备</button>
                 <button type="button" class="link" @click="expandedId = expandedId === application.id ? '' : application.id">
                   {{ expandedId === application.id ? '收起历史' : `历史 ${application.events.length}` }}
                 </button>
@@ -526,6 +639,80 @@ onMounted(() => {
         <el-button v-if="coverLetter && canEditCoverLetter(coverLetter.status)" type="primary" :loading="coverSaving" @click="saveCoverLetter">保存</el-button>
       </template>
     </el-drawer>
+
+    <!-- 面试准备抽屉：复用投递页，不新增路由；入口在每张投递卡片。 -->
+    <el-drawer v-model="prepVisible" title="面试准备" size="min(620px, 94vw)">
+      <template v-if="prepApp">
+        <p class="prep-sub">{{ jobTitle(prepApp) }}</p>
+        <el-skeleton v-if="prepState === 'loading'" :rows="8" animated />
+        <el-alert v-else-if="prepState === 'error'" type="error" :closable="false" show-icon :title="prepError">
+          <el-button text type="primary" @click="openInterviewPrep(prepApp)">重新加载</el-button>
+        </el-alert>
+        <div v-else-if="prepState === 'empty'" class="prep-empty">
+          <el-empty description="这条投递还没有面试准备" :image-size="72" />
+          <el-button type="primary" :loading="prepGenerating" @click="generateInterviewPrep">生成面试准备</el-button>
+          <p class="hint">按投递固定的岗位版本与确认简历生成；只作准备提纲，不预测面试结果。</p>
+          <p v-if="prepError" class="prep-error" role="alert">{{ prepError }}</p>
+        </div>
+        <template v-else-if="prep">
+          <div class="prep-head">
+            <el-tag :type="canEditInterviewPrep(prep.status) ? 'warning' : 'info'" effect="plain">
+              {{ canEditInterviewPrep(prep.status) ? '草稿' : prep.status }}
+            </el-tag>
+            <span class="hint">{{ prepQuestions.length }} 个问题 · {{ prepWeaknessList.length }} 条事实缺口</span>
+          </div>
+          <p class="prep-note">STAR 提纲与证据来自生成时的事实快照，只读；问题文本和事实缺口可改。</p>
+          <p v-if="!canEditInterviewPrep(prep.status)" class="hint">仅草稿可编辑，此版本只读。</p>
+
+          <ol v-if="prepQuestions.length" class="prep-questions">
+            <li v-for="(item, index) in prepQuestions" :key="index" class="prep-question" :class="{ 'needs-fact': item.need_fact }">
+              <div class="prep-index" aria-hidden="true">{{ index + 1 }}</div>
+              <div class="prep-body">
+                <label class="field">
+                  <span>问题</span>
+                  <el-input
+                    v-model="item.question"
+                    type="textarea"
+                    :autosize="{ minRows: 1, maxRows: 3 }"
+                    maxlength="500"
+                    :disabled="!canEditInterviewPrep(prep.status)"
+                  />
+                </label>
+                <div class="prep-meta">
+                  <el-tag v-if="item.need_fact" type="warning" effect="light" size="small">需补事实</el-tag>
+                  <span class="prep-evidence">证据 {{ evidenceCount(item) }} 条</span>
+                </div>
+                <dl class="star">
+                  <div v-for="part in STAR_PARTS" :key="part.key" class="star-row">
+                    <dt>{{ part.label }}</dt>
+                    <dd :class="{ 'star-empty': !item.star[part.key] }">{{ item.star[part.key] || '待补充' }}</dd>
+                  </div>
+                </dl>
+              </div>
+            </li>
+          </ol>
+          <p v-else class="hint">这份提纲没有问题，可关闭后重新生成。</p>
+
+          <label class="field prep-weaknesses">
+            <span>事实缺口（每行一条）</span>
+            <el-input
+              v-model="prepWeaknesses"
+              type="textarea"
+              :rows="4"
+              maxlength="2000"
+              :disabled="!canEditInterviewPrep(prep.status)"
+              placeholder="例如：项目缺少量化结果"
+            />
+          </label>
+          <p v-if="prepError" class="prep-error" role="alert">{{ prepError }}</p>
+          <p v-if="prepNotice" class="notice" role="status">{{ prepNotice }}</p>
+        </template>
+      </template>
+      <template #footer>
+        <el-button @click="prepVisible = false">关闭</el-button>
+        <el-button v-if="prep && canEditInterviewPrep(prep.status)" type="primary" :loading="prepSaving" @click="saveInterviewPrep">保存</el-button>
+      </template>
+    </el-drawer>
   </section>
 </template>
 
@@ -596,6 +783,30 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .cover-index { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; background: #eef6f1; color: #28664f; font-size: 12px; line-height: 22px; text-align: center; }
 .cover-paragraph { margin: 0; color: #3f5147; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
 .cover-sources small { display: block; margin-top: 4px; color: #7a8a80; font-size: 12px; }
+/* 面试准备抽屉：像排练脚本，问题编号串成练习线；需补事实用暖黄标出。 */
+.prep-sub { margin: 0 0 14px; color: #6a7a70; font-size: 12.5px; overflow-wrap: anywhere; }
+.prep-empty { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.prep-empty .hint { max-width: 26em; }
+.prep-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.prep-note { margin: 0 0 14px; color: #7a8a80; font-size: 12px; line-height: 1.6; }
+.prep-questions { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.prep-question { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 14px 14px 14px 10px; border: 1px solid #dbe3dc; border-left: 3px solid #9fbfae; border-radius: 10px; background: #fbfdfb; }
+.prep-question.needs-fact { border-left-color: #d99a4e; background: #fffaf0; }
+.prep-index { width: 24px; height: 24px; border-radius: 50%; background: #eef6f1; color: #28664f; font-size: 12px; line-height: 24px; text-align: center; }
+.prep-question.needs-fact .prep-index { background: #fdf0d9; color: #8a5a1f; }
+.prep-body { min-width: 0; display: grid; gap: 8px; }
+.prep-body .field span { font-size: 12px; color: #61746a; }
+.prep-body :deep(.el-textarea__inner) { font-size: 13px; line-height: 1.6; }
+.prep-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.prep-evidence { color: #7a8a80; font-size: 12px; }
+.star { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; padding: 10px; border-radius: 8px; background: #f2f7f3; }
+.star-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: start; }
+.star dt { color: #28664f; font-size: 12px; font-weight: 600; }
+.star dd { margin: 0; color: #3f5147; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.star dd.star-empty { color: #9aa79f; }
+.prep-weaknesses { margin-top: 16px; }
+.prep-error { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: #fdecec; color: #8e302d; font-size: 13px; }
+@media (max-width: 620px) { .star { grid-template-columns: 1fr; } .prep-question { grid-template-columns: 22px minmax(0, 1fr); padding: 12px 10px 12px 8px; } }
 @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .page-head { flex-direction: column; } .status-edit { grid-template-columns: 1fr; } .funnel { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stats-grid { grid-template-columns: 1fr; } }
 </style>
