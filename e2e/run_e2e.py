@@ -19,6 +19,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from http.cookiejar import CookieJar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,8 +82,20 @@ def wait(url: str, timeout: float = 60.0) -> None:
 def call(method: str, path: str, payload=None):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(API + path, data=data, method=method, headers={"content-type": "application/json"})
-    with urllib.request.urlopen(request) as response:
+    with opener.open(request) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+# V1.1 起业务 API 都要会话；E2E 在临时库注册一次性 admin 并登录，cookie 由 opener 保存。
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+E2E_USER = "e2e-admin"
+E2E_PASSWORD = "e2e-password"
+
+
+def login_for_e2e() -> None:
+    """临时库首个注册账号自动 admin；seed 与浏览器共用同一权限模型。"""
+    call("POST", "/api/auth/register", {"username": E2E_USER, "password": E2E_PASSWORD})
+    call("POST", "/api/auth/login", {"username": E2E_USER, "password": E2E_PASSWORD})
 
 
 def seed() -> None:
@@ -128,6 +141,7 @@ def main() -> int:
     start([node, "node_modules/vite/bin/vite.js", "--port", "5173", "--strictPort"], FRONTEND)
     wait(API + "/health")
     wait(WEB + "/")
+    login_for_e2e()
     seed()
 
     from playwright.sync_api import sync_playwright
@@ -138,6 +152,12 @@ def main() -> int:
     with sync_playwright() as playwright:
         browser, channel = browser_channel(playwright)
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        # V1.1 认证：先登录，再跑原来的五条业务流；cookie 由浏览器上下文保存。
+        page.goto(WEB + "/login", wait_until="networkidle")
+        page.fill('input[autocomplete="username"]', E2E_USER)
+        page.fill('input[type="password"]', E2E_PASSWORD)
+        page.click('button[type="submit"]')
+        page.wait_for_url(WEB + "/", timeout=10000)
 
         def check(name: str, fn) -> None:
             try:
