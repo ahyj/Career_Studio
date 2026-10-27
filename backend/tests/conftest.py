@@ -32,6 +32,8 @@ _TEST_STORAGE = _TEST_ROOT / "storage"
 os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB.as_posix()}"
 os.environ["STORAGE_DIR"] = str(_TEST_STORAGE)
 os.environ["OWNER_ID"] = "local-owner"
+# 测试沿用 local-owner 测试数据；认证自身由 test_auth.py 直接覆盖，不让 150 个旧用例全部改登录。
+os.environ["AUTH_DISABLED"] = "true"
 os.environ["AI_PROVIDER"] = "dify"
 for _name in ("DIFY_BASE_URL", "DIFY_SUGGEST_API_KEY", "DIFY_SUGGEST_VERSION", "DIFY_AUDIT_API_KEY", "DIFY_AUDIT_VERSION"):
     os.environ[_name] = ""

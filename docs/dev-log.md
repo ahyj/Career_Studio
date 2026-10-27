@@ -277,3 +277,13 @@
 - 清理：旧根 SQLite、step4 调试库、根 storage、4 个孤儿上传文件、pytest/Vite 缓存、`frontend/dist`、`__pycache__` 已删；当前开发库与 18 个被引用上传保留；保留一份迁移前 SQLite 备份。
 - 验证：pytest 150 passed；前端 tsc/build 通过；源 SQLite 未删除/未改。
 - 遗留：`index.html` viewport meta；源库 `ai_runs.duration_ms` 历史漂移（迁移写 NULL）。
+
+## V1.1 批次 A：认证/会话/角色与数据隔离（2026-10-27）
+
+- 新增迁移 0010：`users`/`sessions`；Argon2 密码哈希（pwdlib），Cookie token 只存 SHA-256；admin 固定 id=local-owner 承接 MVP 数据。
+- 新增 `/api/auth/register|login|logout|me|change-password`；Cookie HttpOnly/SameSite=Lax/7 天；登录失败按 username+client 限流（5 次/60 秒）。
+- 所有业务路由改为 `owner = Depends(current_owner)`，owner 只来自会话；admin 也不能跨 owner 查询。旧 150 用例通过 `AUTH_DISABLED=true` 保持 local-owner fixture，认证自身由 test_auth 覆盖。
+- 前端新增 `/login`、`/register`、路由守卫、侧栏账号/退出、设置页修改密码；AuthShell 使用 Element Plus 与 frontend-design 约束。
+- 初始 admin 由 `scripts/init_admin.py` 从根 `.env` `INITIAL_ADMIN_PASSWORD` 创建，不打印密码；登录后改密即可。
+- 验证：pytest **152 passed**；vitest **11 passed**；tsc/build 通过；Edge 实测未登录跳登录、admin 登录/退出、旧 73 简历可见。
+- 未提交：本批次改动待与 docs 一并提交。

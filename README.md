@@ -37,7 +37,10 @@ uv run python scripts/seed_demo.py
 # 3) 启动 API（8000）
 uv run uvicorn app.main:app --reload
 
-# 4) 另开终端：启动 Worker（异步 AI/PDF 任务）
+# 4) 首次初始化 admin（读取根 .env 的 INITIAL_ADMIN_PASSWORD；只跑一次）
+uv run python scripts/init_admin.py
+
+# 5) 另开终端：启动 Worker（异步 AI/PDF 任务）
 cd backend
 uv run python -m app.tasks.worker
 ```
@@ -49,13 +52,14 @@ pnpm install
 pnpm dev
 ```
 
-打开 `http://127.0.0.1:5173`。后端启动不会自动建表，拉新代码后先 `uv run alembic upgrade head`。
+打开 `http://127.0.0.1:5173`，会先进入登录页。初始账号为 `admin`，密码在根目录 `.env` 的 `INITIAL_ADMIN_PASSWORD`；登录后到“设置 → 修改密码”更换，并可删除该环境变量。注册页允许创建普通用户；除 admin 外均只能看到自己的数据。
 
 ## 配置
 
 复制 `.env.example` 为 `.env`（已被 `.gitignore` 忽略），按需填写：
 
 - `DATABASE_URL`（V1.1 起为 `postgresql+psycopg://...`）、`STORAGE_DIR`、`OWNER_ID`
+- 认证：`INITIAL_ADMIN_PASSWORD`、`AUTH_COOKIE_NAME`、`AUTH_SESSION_DAYS=7`、`AUTH_COOKIE_SECURE=false`
 - Dify：`DIFY_BASE_URL`、`DIFY_SUGGEST_API_KEY`、`DIFY_SUGGEST_VERSION`、`DIFY_SUGGEST_PUBLISHED`、`DIFY_SUGGEST_EVALUATED`；审计同理 `DIFY_AUDIT_*`
 
 已有 SQLite 数据迁移到 PostgreSQL：

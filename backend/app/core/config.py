@@ -42,5 +42,11 @@ class Settings:
     dify_jd_extract_version = _env("DIFY_JD_EXTRACT_VERSION", "DIFY_EXTRACT_VERSION")
     dify_jd_extract_published = _env("DIFY_JD_EXTRACT_PUBLISHED", "DIFY_EXTRACT_PUBLISHED").lower() == "true"
     dify_jd_extract_evaluated = _env("DIFY_JD_EXTRACT_EVALUATED", "DIFY_EXTRACT_EVALUATED").lower() == "true"
+    # V1.1 认证：本地 HTTP 默认 Cookie Secure=false；部署 HTTPS 时置 true。
+    auth_cookie_name = os.getenv("AUTH_COOKIE_NAME", "cs_session")
+    auth_session_days = int(os.getenv("AUTH_SESSION_DAYS", "7"))
+    auth_cookie_secure = os.getenv("AUTH_COOKIE_SECURE", "false").lower() == "true"
+    auth_disabled = os.getenv("AUTH_DISABLED", "false").lower() == "true"
+    initial_admin_password = os.getenv("INITIAL_ADMIN_PASSWORD", "")
 
 settings = Settings()

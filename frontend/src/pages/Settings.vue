@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElSkeleton, ElTag } from 'element-plus'
+import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElAlert, ElButton, ElCollapse, ElCollapseItem, ElForm, ElFormItem, ElInput, ElMessage, ElSkeleton, ElTag } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import { changePassword, currentUser } from '../auth'
 
 /** 设置/关于：只读展示 Dify 配置是否就绪、隐私边界与版本；密钥永不下发。 */
 type Channel = { configured: boolean; published: boolean; evaluated: boolean; version: string }
@@ -16,6 +19,47 @@ type Meta = {
 const state = ref<'loading' | 'error' | 'success'>('loading')
 const error = ref('')
 const meta = ref<Meta>()
+
+/** 修改密码折叠表单；成功后后端会撤销全部会话，因此这里直接回登录页。 */
+const router = useRouter()
+const passwordFormRef = ref<FormInstance>()
+const passwordForm = reactive({ old_password: '', new_password: '', confirm: '' })
+const changingPassword = ref(false)
+const passwordError = ref('')
+const passwordRules: FormRules<typeof passwordForm> = {
+  old_password: [{ required: true, message: '请输入当前密码', trigger: 'blur' }],
+  new_password: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 8, max: 128, message: '密码至少 8 位', trigger: 'blur' },
+  ],
+  confirm: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule, value, callback) => {
+        if (value === passwordForm.new_password) callback()
+        else callback(new Error('两次输入的密码不一致'))
+      },
+      trigger: 'blur',
+    },
+  ],
+}
+
+async function submitPassword() {
+  if (!passwordFormRef.value || changingPassword.value) return
+  const valid = await passwordFormRef.value.validate().catch(() => false)
+  if (!valid) return
+  changingPassword.value = true
+  passwordError.value = ''
+  try {
+    await changePassword(passwordForm.old_password, passwordForm.new_password)
+    ElMessage.success('密码已修改，请重新登录')
+    await router.replace('/login')
+  } catch (cause) {
+    passwordError.value = cause instanceof Error ? cause.message : '修改密码失败'
+  } finally {
+    changingPassword.value = false
+  }
+}
 
 async function load() {
   state.value = 'loading'
@@ -85,6 +129,37 @@ onMounted(load)
       </section>
 
       <section class="panel">
+        <h2>账号与密码</h2>
+        <p class="panel-lede">
+          当前登录：<strong>{{ currentUser?.username }}</strong>（{{ currentUser?.role === 'admin' ? '管理员' : '成员' }}）。修改密码会撤销全部会话，需要重新登录。
+        </p>
+        <el-collapse>
+          <el-collapse-item title="修改密码" name="password">
+            <el-alert v-if="passwordError" class="pw-alert" type="error" :closable="false" show-icon :title="passwordError" />
+            <el-form
+              ref="passwordFormRef"
+              :model="passwordForm"
+              :rules="passwordRules"
+              label-position="top"
+              class="pw-form"
+              @submit.prevent="submitPassword"
+            >
+              <el-form-item label="当前密码" prop="old_password">
+                <el-input v-model="passwordForm.old_password" type="password" show-password autocomplete="current-password" />
+              </el-form-item>
+              <el-form-item label="新密码" prop="new_password">
+                <el-input v-model="passwordForm.new_password" type="password" show-password autocomplete="new-password" placeholder="至少 8 位" />
+              </el-form-item>
+              <el-form-item label="确认新密码" prop="confirm">
+                <el-input v-model="passwordForm.confirm" type="password" show-password autocomplete="new-password" />
+              </el-form-item>
+              <el-button type="primary" native-type="submit" :loading="changingPassword">保存新密码</el-button>
+            </el-form>
+          </el-collapse-item>
+        </el-collapse>
+      </section>
+
+      <section class="panel">
         <h2>关于</h2>
         <p class="panel-lede">{{ meta.name }} · MVP 本地版。技术栈：{{ meta.stack.join(' / ') }}。</p>
         <p class="muted">真实 Dify 连接仍是发布前的外部阻塞项；未完成前不要宣称 AI 已上线。</p>
@@ -112,5 +187,7 @@ dd { margin: 3px 0 0; color: #22302a; font-weight: 600; }
 .channels small { color: #7a8a80; font-size: 12px; }
 .privacy { margin: 0; padding-left: 18px; display: grid; gap: 7px; color: #52645a; line-height: 1.55; }
 .muted { margin: 0; color: #7a8a80; font-size: 13px; }
+.pw-alert { margin-bottom: 14px; }
+.pw-form { max-width: 420px; }
 @media (max-width: 760px) { .facts, .channels { grid-template-columns: 1fr; } .page-head { flex-direction: column; } }
 </style>

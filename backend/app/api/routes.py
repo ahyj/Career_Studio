@@ -6,15 +6,18 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session
 from app.api.deps import db
+from app.api.auth_deps import current_owner, current_user
 from app.core.config import settings
-from app.models import AIRun, Application, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion
+from app.models import AIRun, Application, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion, User
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
+from app.schemas.auth import ChangePasswordIn, LoginIn, RegisterIn, UserOut
 from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
+from app.services import auth as auth_service
 from app.services.resumes import *
 from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
@@ -23,8 +26,59 @@ from app.services.applications import create_application, get_application, list_
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
 from app.services.render import render_preview
 from app.services.overview import meta as app_meta, overview as app_overview
-router=APIRouter(); owner=settings.owner_id
+router=APIRouter()
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
+
+# ---- V1.1 认证（FUT-02）：公开注册/登录；会话 Cookie HttpOnly、SameSite=Lax。 ----
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=settings.auth_cookie_name,
+        value=token,
+        max_age=settings.auth_session_days * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=settings.auth_cookie_secure,
+        path="/",
+    )
+
+@router.post("/auth/register", response_model=UserOut)
+def auth_register(payload: RegisterIn, session: Session = Depends(db)):
+    """允许公开注册；首个账号为 admin，之后为 user。"""
+    try:
+        return UserOut.from_user(auth_service.register(session, payload.username, payload.password))
+    except auth_service.AuthError as exc:
+        err(str(exc))
+
+@router.post("/auth/login", response_model=UserOut)
+def auth_login(payload: LoginIn, request: Request, response: Response, session: Session = Depends(db)):
+    try:
+        user, token = auth_service.login(session, payload.username, payload.password, request.client.host if request.client else "")
+    except auth_service.AuthError as exc:
+        status = 429 if str(exc) == "auth_rate_limited" else 401
+        err(str(exc), status)
+    _set_session_cookie(response, token)
+    return UserOut.from_user(user)
+
+@router.post("/auth/logout")
+def auth_logout(request: Request, response: Response, session: Session = Depends(db)):
+    auth_service.logout(session, request.cookies.get(settings.auth_cookie_name))
+    response.delete_cookie(settings.auth_cookie_name, path="/")
+    return {"status": "ok"}
+
+@router.get("/auth/me", response_model=UserOut)
+def auth_me(user: User = Depends(current_user)):
+    return UserOut.from_user(user)
+
+@router.post("/auth/change-password")
+def auth_change_password(payload: ChangePasswordIn, response: Response, user: User = Depends(current_user), session: Session = Depends(db)):
+    """改密后撤销其他会话（当前会话也撤销），前端应重新登录。"""
+    try:
+        auth_service.change_password(session, user, payload.old_password, payload.new_password)
+    except auth_service.AuthError as exc:
+        err(str(exc), 400)
+    response.delete_cookie(settings.auth_cookie_name, path="/")
+    return {"status": "password_changed"}
+
 
 # 上传白名单与上限集中定义：扩展名决定 MIME 与后续魔数校验分支，避免三处各写一份。
 ALLOWED_UPLOADS={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".md":"text/markdown"}
@@ -81,7 +135,7 @@ def validate_upload(suffix: str, data: bytes) -> None:
     if not ok: err("invalid_file")
 
 @router.post("/files", response_model=FileOut)
-def upload(request: Request, data: bytes = Body(...), session: Session=Depends(db)):
+def upload(request: Request, data: bytes = Body(...), session: Session=Depends(db), owner: str = Depends(current_owner)):
     raw_name=request.headers.get("x-filename", "upload.md")
     # 后缀先用原始 basename 校验，再清洗/截断，避免超长非法后缀被截成合法后缀。
     raw_base=raw_name.replace("\\","/").rsplit("/",1)[-1]
@@ -102,6 +156,8 @@ def upload(request: Request, data: bytes = Body(...), session: Session=Depends(d
     extract_file(session, row, task)
     return row
 def extract_file(session, row, task):
+    """同步提取文本；owner 一律取文件自身归属，避免任何请求级全局变量。"""
+    owner = row.owner_id
     try:
         # 读取同样走 storage_path：历史数据或异常键也不能越出存储根目录。
         path=storage_path(row.storage_key); raw=path.read_bytes()
@@ -116,7 +172,7 @@ def extract_file(session, row, task):
     except Exception:
         session.add(FileText(file_id=row.id,owner_id=owner,text="",status="failed",error_code="EXTRACTION_FAILED")); task.status="failed"; task.error_code="EXTRACTION_FAILED"; session.commit()
 @router.get("/files")
-def list_files(session: Session = Depends(db)):
+def list_files(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """资料库列表：返回文件名/大小/提取状态，不返回正文；正文走 /files/{id}/text。"""
     rows = session.query(File).filter_by(owner_id=owner).order_by(File.created_at.desc()).limit(200).all()
     latest_text = {}
@@ -136,12 +192,12 @@ def list_files(session: Session = Depends(db)):
     ]
 
 @router.get("/files/{fid}/text", response_model=TextOut)
-def file_text(fid:str, session:Session=Depends(db)):
+def file_text(fid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     row=session.query(FileText).filter_by(file_id=fid,owner_id=owner).order_by(FileText.created_at.desc()).first()
     if not row: err("text_not_found",404)
     return row
 @router.get("/tasks")
-def list_tasks(limit: int = 20, session: Session = Depends(db)):
+def list_tasks(limit: int = 20, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """最近任务（上传提取/AI/PDF）；只给状态与错误码，不返回正文。"""
     limit = min(100, max(1, limit))
     rows = session.query(Task).filter_by(owner_id=owner).order_by(Task.created_at.desc()).limit(limit).all()
@@ -158,37 +214,37 @@ def list_tasks(limit: int = 20, session: Session = Depends(db)):
     ]
 
 @router.get("/tasks/{tid}")
-def task_status(tid:str, session:Session=Depends(db)):
+def task_status(tid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     task=session.query(Task).filter_by(id=tid,owner_id=owner).first()
     if not task: err("task_not_found",404)
     return {"id":task.id,"kind":task.kind,"status":task.status,"attempt":task.attempt,"error_code":task.error_code}
 @router.post("/tasks/{tid}/cancel")
-def task_cancel(tid:str, session:Session=Depends(db)):
+def task_cancel(tid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     task=session.query(Task).filter_by(id=tid,owner_id=owner).first()
     if not task: err("task_not_found",404)
     if task.status=="queued": task.status="cancelled"
     elif task.status=="running": task.cancel_requested=True
     session.commit(); return {"id":task.id,"status":task.status,"cancel_requested":task.cancel_requested}
 @router.post("/tasks/{tid}/retry")
-def task_retry(tid:str, session:Session=Depends(db)):
+def task_retry(tid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     task=session.query(Task).filter_by(id=tid,owner_id=owner).first()
     if not task: err("task_not_found",404)
     if task.status not in {"failed","cancelled"}: err("task_not_retryable")
     retry=Task(owner_id=owner,kind=task.kind,payload=task.payload,attempt=task.attempt+1); session.add(retry); session.commit(); return {"id":retry.id,"status":retry.status,"attempt":retry.attempt}
 @router.post("/resumes", response_model=ResumeOut)
-def create(payload:ResumeCreate, session:Session=Depends(db)): return create_resume(session,owner,payload.title)
+def create(payload:ResumeCreate, session:Session=Depends(db), owner: str = Depends(current_owner)): return create_resume(session,owner,payload.title)
 @router.get("/resumes/{rid}", response_model=ResumeOut)
-def read(rid:str, session:Session=Depends(db)):
+def read(rid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     r=get_resume(session,owner,rid)
     if not r: err("resume_not_found",404)
     return r
 
 @router.get("/resumes", response_model=list[ResumeOut])
-def read_resumes(session: Session = Depends(db)):
+def read_resumes(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """列出当前所有者的简历，供岗位匹配选择版本。"""
     return list_resumes(session, owner)
 @router.get("/resume-versions/{vid}/preview", response_class=HTMLResponse)
-def preview(vid:str, session:Session=Depends(db)):
+def preview(vid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     """渲染简历版本的 HTML 预览。
 
     为什么在服务端统一转义：预览端点可被浏览器直接打开（不经过前端），
@@ -205,7 +261,7 @@ def preview(vid:str, session:Session=Depends(db)):
     items="".join(f"<section><h3>{escape(i.item_type,quote=True)}</h3><pre>{escape(str(i.data),quote=True)}</pre></section>" for i in v.items if i.visible)
     return f"<!doctype html><html><body><main><h1>{escape(v.title,quote=True)}</h1>{items}</main></body></html>"
 @router.put("/resume-versions/{vid}/items", response_model=VersionOut)
-def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db)):
+def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db), owner: str = Depends(current_owner)):
     """保存草稿条目：revision 不匹配返回 409，confirmed 版本保持 400 不可变。"""
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
     if not v: err("version_not_found",404)
@@ -213,19 +269,19 @@ def items(vid:str,payload:ItemsUpdateIn,session:Session=Depends(db)):
     # 只有并发冲突映射 409；其余业务 ValueError（如 confirmed_version_immutable）仍是 400。
     except ValueError as e: err(str(e), 409 if str(e)=="revision_conflict" else 400)
 @router.post("/resume-versions/{vid}/confirm", response_model=VersionOut)
-def confirm_route(vid:str,session:Session=Depends(db)):
+def confirm_route(vid:str,session:Session=Depends(db), owner: str = Depends(current_owner)):
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
     if not v: err("version_not_found",404)
     try:return confirm(session,v)
     except ValueError as e: err(str(e))
 @router.post("/resume-versions/{vid}/restore", response_model=VersionOut)
-def restore_route(vid:str,session:Session=Depends(db)):
+def restore_route(vid:str,session:Session=Depends(db), owner: str = Depends(current_owner)):
     v=session.query(ResumeVersion).filter_by(id=vid,owner_id=owner).first()
     if not v: err("version_not_found",404)
     return restore(session,owner,v)
 
 @router.post("/jobs")
-def create_job(payload: JobCreate, session: Session = Depends(db)):
+def create_job(payload: JobCreate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建岗位及其第一版可编辑 JD。"""
     job = Job(owner_id=owner, title=payload.title)
     version = JobVersion(owner_id=owner, number=1, title=payload.title, jd_text=payload.jd_text)
@@ -233,7 +289,7 @@ def create_job(payload: JobCreate, session: Session = Depends(db)):
     return {"id": job.id, "title": job.title, "versions": [{"id": version.id, "number": version.number, "status": version.status, "title": version.title, "jd_text": version.jd_text, "requirements": []}]}
 
 @router.get("/jobs")
-def read_jobs(session: Session = Depends(db)):
+def read_jobs(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """列出当前所有者的岗位版本和要求，供岗位编辑与匹配选择。"""
     return [{
         "id": job.id,
@@ -258,7 +314,7 @@ def read_jobs(session: Session = Depends(db)):
     } for job in list_jobs(session, owner)]
 
 @router.put("/job-versions/{vid}")
-def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(db)):
+def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """更新草稿岗位的标题和原始 JD，确认版本拒绝修改。"""
     try:
         version = update_job_version(session, owner, vid, payload.title, payload.jd_text)
@@ -267,7 +323,7 @@ def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(d
     return {"id": version.id, "title": version.title, "jd_text": version.jd_text, "status": version.status}
 
 @router.put("/job-versions/{vid}/requirements")
-def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = Depends(db)):
+def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """仅在 JD 版本仍为草稿时替换岗位要求。"""
     version = session.query(JobVersion).filter_by(id=vid, owner_id=owner).first()
     if not version: err("job_version_not_found", 404)
@@ -280,7 +336,7 @@ def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = De
     return {"id": version.id, "requirements": [{"id": r.id, "category": r.category, "text": r.text, "weight": r.weight, "required": r.required, "position": r.position} for r in version.requirements]}
 
 @router.post("/job-versions/{vid}/confirm")
-def confirm_job(vid: str, session: Session = Depends(db)):
+def confirm_job(vid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """锁定非空要求列表，保证后续匹配使用已审核输入。"""
     version = session.query(JobVersion).filter_by(id=vid, owner_id=owner).first()
     if not version: err("job_version_not_found", 404)
@@ -289,7 +345,7 @@ def confirm_job(vid: str, session: Session = Depends(db)):
     return {"id": version.id, "status": version.status}
 
 @router.post("/job-versions/{vid}/extract-requirements")
-def extract_requirements_route(vid: str, session: Session = Depends(db)):
+def extract_requirements_route(vid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """WF-02：AI 抽取要求候选；不落库，用户审核后走现有保存接口。"""
     try:
         output, workflow_version = extract_jd_requirements(session, owner, vid)
@@ -305,7 +361,7 @@ def extract_requirements_route(vid: str, session: Session = Depends(db)):
     }
 
 @router.post("/matches")
-def match(payload: MatchCreate, session: Session = Depends(db)):
+def match(payload: MatchCreate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建新报告；相同输入的历史报告保持不变。"""
     try:
         result = create_match(session, owner, payload.resume_version_id, payload.job_version_id)
@@ -314,25 +370,25 @@ def match(payload: MatchCreate, session: Session = Depends(db)):
     return serialize_match(session, result)
 
 @router.get("/matches")
-def match_history(job_version_id: str | None = None, resume_version_id: str | None = None, session: Session = Depends(db)):
+def match_history(job_version_id: str | None = None, resume_version_id: str | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """返回当前所有者的追加式匹配历史，可按岗位或简历版本筛选。"""
     return list_matches(session, owner, job_version_id, resume_version_id)
 
 @router.get("/matches/{mid}")
-def match_report(mid: str, session: Session = Depends(db)):
+def match_report(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """仅返回属于当前本地用户的匹配报告。"""
     report = get_match(session, owner, mid)
     if not report: err("match_not_found", 404)
     return report
 
 @router.post("/ai/preparations", response_model=PreparationOut)
-def create_preparation(version_id: str, payload: PreparationIn, session: Session = Depends(db)):
+def create_preparation(version_id: str, payload: PreparationIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建发送前快照；未勾选确认时只保存，不允许运行。"""
     try: return prepare(session, owner, version_id, payload.item_ids, payload.confirmed, payload.match_id, payload.include_contact)
     except ValueError as exc: err(str(exc))
 
 @router.post("/ai/runs")
-def create_ai_run(payload: RunCreateIn, request: Request, session: Session = Depends(db)):
+def create_ai_run(payload: RunCreateIn, request: Request, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建 queued AI 任务；真实调用只由 Worker 执行。"""
     try:
         run = queue_run(session, owner, payload.preparation_id, request.headers.get("Idempotency-Key"))
@@ -363,30 +419,30 @@ def serialize_ai_run(session, run):
     }
 
 @router.get("/ai/runs/{run_id}")
-def read_ai_run(run_id: str, session: Session = Depends(db)):
+def read_ai_run(run_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """按所有者读取 AI 运行账本和逐条建议。"""
     run = session.query(AIRun).filter_by(id=run_id, owner_id=owner).first()
     if not run: err("ai_run_not_found", 404)
     return serialize_ai_run(session, run)
 
 @router.post("/ai/runs/{run_id}/cancel")
-def cancel_ai_run(run_id: str, session: Session = Depends(db)):
+def cancel_ai_run(run_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     try: return serialize_ai_run(session, cancel_run(session, owner, run_id))
     except ValueError as exc: err(str(exc))
 
 @router.post("/ai/runs/{run_id}/retry")
-def retry_ai_run(run_id: str, request: Request, session: Session = Depends(db)):
+def retry_ai_run(run_id: str, request: Request, session: Session = Depends(db), owner: str = Depends(current_owner)):
     try: return serialize_ai_run(session, retry_run(session, owner, run_id, request.headers.get("Idempotency-Key")))
     except ValueError as exc: err(str(exc))
 
 @router.post("/ai/suggestions/{sid}/decision")
-def decide_suggestion(sid: str, payload: DecisionIn, session: Session = Depends(db)):
+def decide_suggestion(sid: str, payload: DecisionIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """记录接受、修改或拒绝，不自动应用建议。"""
     try: return decide(session, owner, sid, payload.decision, payload.edited_text, payload.fact_confirmed).__dict__
     except ValueError as exc: err(str(exc))
 
 @router.post("/ai/apply")
-def apply_ai(payload: ApplyIn, session: Session = Depends(db)):
+def apply_ai(payload: ApplyIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """只创建新 draft，不覆盖基础版本或 confirmed 版本。"""
     try: return apply_suggestions(session, owner, payload.version_id, payload.suggestion_ids)
     except ValueError as exc: err(str(exc))
@@ -399,7 +455,7 @@ def templates(session: Session = Depends(db)):
     return list_published_templates(session)
 
 @router.post("/resume-versions/{vid}/documents", response_model=DocumentOut)
-def create_resume_document(vid: str, payload: DocumentCreateIn, session: Session = Depends(db)):
+def create_resume_document(vid: str, payload: DocumentCreateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """为 confirmed 版本提交 PDF 渲染任务；真正渲染由 Worker 异步执行。"""
     try:
         document = create_document(session, owner, vid, payload.template_version_id, payload.options)
@@ -412,18 +468,18 @@ def create_resume_document(vid: str, payload: DocumentCreateIn, session: Session
     except ValueError as exc: err(str(exc))
 
 @router.get("/documents", response_model=list[DocumentOut])
-def list_documents(session: Session = Depends(db)):
+def list_documents(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """按创建时间倒序列出当前用户的文档历史。"""
     return session.query(Document).filter_by(owner_id=owner).order_by(Document.created_at.desc()).all()
 
 @router.get("/documents/{did}", response_model=DocumentOut)
-def read_document(did: str, session: Session = Depends(db)):
+def read_document(did: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     document = get_document(session, owner, did)
     if not document: err("document_not_found", 404)
     return document
 
 @router.get("/documents/{did}/pdf")
-def download_document(did: str, session: Session = Depends(db)):
+def download_document(did: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """下载 ready 文档的 PDF；未完成返回 409，避免前端拿到半成品。"""
     document = get_document(session, owner, did)
     if not document: err("document_not_found", 404)
@@ -435,7 +491,7 @@ def download_document(did: str, session: Session = Depends(db)):
     return FileResponse(path, media_type="application/pdf", filename=file_row.filename)
 
 @router.get("/resume-versions/{vid}/preview.pdf")
-def preview_pdf(vid: str, template_version_id: str | None = None, font_size: float | None = None, margin_mm: int | None = None, session: Session = Depends(db)):
+def preview_pdf(vid: str, template_version_id: str | None = None, font_size: float | None = None, margin_mm: int | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """预览=PDF：复用正式渲染器但不写 documents/files，保证预览与导出同源。"""
     if not template_version_id:
         published = list_published_templates(session)
@@ -458,7 +514,7 @@ def preview_pdf(vid: str, template_version_id: str | None = None, font_size: flo
 # ===== Step 6 投递 =====
 
 @router.post("/applications", response_model=ApplicationOut)
-def create_application_route(payload: ApplicationCreateIn, session: Session = Depends(db)):
+def create_application_route(payload: ApplicationCreateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建投递：固定引用岗位/简历版本与可选 PDF；初始状态为待投递。"""
     try:
         application = create_application(
@@ -475,18 +531,18 @@ def create_application_route(payload: ApplicationCreateIn, session: Session = De
     return serialize_application(application)
 
 @router.get("/applications", response_model=list[ApplicationOut])
-def list_applications_route(session: Session = Depends(db)):
+def list_applications_route(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """按创建时间倒序列出投递记录（含事件历史）。"""
     return [serialize_application(application) for application in list_applications(session, owner)]
 
 @router.get("/applications/{aid}", response_model=ApplicationOut)
-def read_application(aid: str, session: Session = Depends(db)):
+def read_application(aid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     application = get_application(session, owner, aid)
     if not application: err("application_not_found", 404)
     return serialize_application(application)
 
 @router.post("/applications/{aid}/status", response_model=ApplicationOut)
-def update_application_status(aid: str, payload: ApplicationStatusIn, session: Session = Depends(db)):
+def update_application_status(aid: str, payload: ApplicationStatusIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """状态机：正向可跳级、不可回退；拒绝/主动终止可从任意未终结状态进入；事件只追加。"""
     try:
         application = update_status(session, owner, aid, payload.status, payload.note)
@@ -496,7 +552,7 @@ def update_application_status(aid: str, payload: ApplicationStatusIn, session: S
 # ===== Step 7 工作台/设置 =====
 
 @router.get("/overview")
-def overview(session: Session = Depends(db)):
+def overview(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """工作台概览：只返回计数、状态与最近投递，不返回简历/JD 正文。"""
     return app_overview(session, owner)
 
