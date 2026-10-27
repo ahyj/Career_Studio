@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   ElAlert,
   ElButton,
   ElCheckbox,
   ElCheckboxGroup,
+  ElDialog,
   ElEmpty,
+  ElInput,
+  ElMessage,
   ElOption,
   ElSelect,
   ElSkeleton,
@@ -14,6 +18,7 @@ import {
   ElTag,
 } from 'element-plus'
 import { alignMatchItems, summarizeData, summarizeDiffSide } from './compare'
+import { buildProfileAnswers, normalizeProfileQuestions, type ProfileQuestion } from './profileQuestions'
 
 /**
  * 对比页（V1.1 · FUT-04）：只读地把 2–3 份匹配报告放在一起看，
@@ -94,6 +99,20 @@ const resumeRightId = ref('')
 const resumeDiffState = ref<'idle' | 'loading' | 'error' | 'success'>('idle')
 const resumeDiffError = ref('')
 const resumeDiff = ref<ResumeDiff | null>(null)
+
+const router = useRouter()
+// V1.5 FUT-13：补全资料弹窗。按报告懒加载问题，提交只生成简历草稿，不自动确认。
+const profileVisible = ref(false)
+const profileMatch = ref<MatchReport | null>(null)
+const profileState = ref<'idle' | 'loading' | 'error' | 'empty' | 'ready'>('idle')
+const profileError = ref('')
+const profileQuestions = ref<ProfileQuestion[]>([])
+const profileTexts = ref<Record<string, string>>({})
+const profileSubmitting = ref(false)
+const profileSubmitError = ref('')
+// 至少一条非空答案才允许提交；按钮禁用与提交守卫共用这一份计算结果。
+const profileAnswers = computed(() => buildProfileAnswers(profileQuestions.value, profileTexts.value))
+const profileCanSubmit = computed(() => !profileSubmitting.value && profileAnswers.value.length > 0)
 
 const jobVersionMap = computed(() => {
   const map = new Map<string, { jobTitle: string; number: number }>()
@@ -301,6 +320,60 @@ async function runResumeDiff() {
   }
 }
 
+/**
+ * 打开“补全资料”弹窗并加载该报告的待补全问题。
+ * 每次打开都重新拉取，避免复用上一份报告的答案；加载失败可原地重试。
+ */
+async function openProfile(match: MatchReport) {
+  profileMatch.value = match
+  profileVisible.value = true
+  profileState.value = 'loading'
+  profileError.value = ''
+  profileSubmitError.value = ''
+  profileQuestions.value = []
+  profileTexts.value = {}
+  try {
+    const response = await fetch(`/api/matches/${match.id}/profile-questions`)
+    if (!response.ok) throw new Error(await apiError(response, '补全问题加载失败'))
+    const body = await response.json()
+    profileQuestions.value = normalizeProfileQuestions(body?.questions)
+    profileState.value = profileQuestions.value.length ? 'ready' : 'empty'
+  } catch (cause) {
+    profileState.value = 'error'
+    profileError.value = cause instanceof Error ? cause.message : '补全问题加载失败'
+  }
+}
+
+/**
+ * 提交非空答案生成简历草稿。
+ * 只创建 draft：成功提示后跳简历页，确认动作仍由用户在那里手动完成；
+ * 失败保留弹窗内容并内联报错，已填答案不丢失。
+ */
+async function submitProfile() {
+  const match = profileMatch.value
+  if (!match || !profileCanSubmit.value) return
+  profileSubmitting.value = true
+  profileSubmitError.value = ''
+  try {
+    const response = await fetch(`/api/matches/${match.id}/profile-draft`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ answers: profileAnswers.value }),
+    })
+    if (!response.ok) throw new Error(await apiError(response, '生成简历草稿失败'))
+    const body = await response.json()
+    // 契约承诺返回 resume_id/version_id；缺失时不跳转，避免落到空白简历页。
+    if (typeof body?.resume_id !== 'string' || typeof body?.version_id !== 'string') throw new Error('后端未返回简历版本，请稍后重试')
+    profileVisible.value = false
+    ElMessage.success(`已生成简历草稿（${Number(body.item_count) || 0} 条条目），请在简历页核对后手动确认`)
+    await router.push({ path: '/resumes', query: { resume_id: body.resume_id, version_id: body.version_id } })
+  } catch (cause) {
+    profileSubmitError.value = cause instanceof Error ? cause.message : '生成简历草稿失败'
+  } finally {
+    profileSubmitting.value = false
+  }
+}
+
 /** 指标表按固定口径从报告本身计算；后端 metrics 结构未冻结，不依赖它渲染。 */
 const metricRows = computed(() => {
   const list = compared.value
@@ -405,6 +478,15 @@ onMounted(load)
               <template #default="{ row }">{{ row.values[index] }}</template>
             </el-table-column>
           </el-table>
+          <div class="profile-entry">
+            <p class="hint">有未知或缺少证据的要求？按报告补全真实经历，生成一份新的简历草稿，再回来重新匹配。</p>
+            <ul class="profile-reports" aria-label="按报告补全资料">
+              <li v-for="match in compared" :key="match.id">
+                <span class="profile-report-label">{{ columnLabel(match) }}</span>
+                <el-button size="small" type="primary" plain @click="openProfile(match)">补全资料</el-button>
+              </li>
+            </ul>
+          </div>
           <div class="ai-summary">
             <div class="ai-head"><p class="kicker">OPTIONAL · A3</p><el-button size="small" :loading="aiLoading" :disabled="selectedIds.length < 2 || selectedIds.length > 3" @click="runAiSummary">生成 AI 对比摘要</el-button></div>
             <p v-if="aiError" class="ai-error">{{ aiError }}</p>
@@ -522,6 +604,47 @@ onMounted(load)
         </template>
       </section>
     </template>
+
+    <!-- 补全资料：问题按报告懒加载；提交只创建草稿，确认仍由用户在简历页手动完成。 -->
+    <el-dialog
+      v-model="profileVisible"
+      :title="profileMatch ? `补全资料 · ${columnLabel(profileMatch)}` : '补全资料'"
+      width="min(640px, 94vw)"
+      append-to-body
+    >
+      <el-skeleton v-if="profileState === 'loading'" :rows="6" animated />
+      <el-alert v-else-if="profileState === 'error'" type="error" :closable="false" show-icon :title="profileError">
+        <el-button v-if="profileMatch" text type="primary" @click="openProfile(profileMatch)">重新加载</el-button>
+      </el-alert>
+      <el-empty v-else-if="profileState === 'empty'" description="这份报告没有需要补全的条目。" :image-size="72" />
+      <template v-else-if="profileState === 'ready'">
+        <p class="profile-note">只生成新的简历草稿，不会自动确认；生成后请在简历页核对事实再手动确认。</p>
+        <ul class="profile-questions">
+          <li v-for="question in profileQuestions" :key="question.requirement_id" class="profile-question">
+            <div class="profile-question-head">
+              <span class="profile-requirement">{{ question.requirement_text || '未命名要求' }}</span>
+              <el-tag v-if="question.status" :type="statusType(question.status)" size="small" effect="light">{{ statusLabel(question.status) }}</el-tag>
+            </div>
+            <label class="profile-field">
+              <span>{{ question.question }}</span>
+              <el-input
+                v-model="profileTexts[question.requirement_id]"
+                type="textarea"
+                :autosize="{ minRows: 2, maxRows: 5 }"
+                maxlength="1000"
+                placeholder="写下真实经历、数字或证据；没有就留空"
+              />
+            </label>
+          </li>
+        </ul>
+        <p v-if="profileSubmitError" class="profile-error" role="alert">{{ profileSubmitError }}</p>
+        <p class="hint" role="status">已填写 {{ profileAnswers.length }} / {{ profileQuestions.length }} 条；至少一条非空才能生成。</p>
+      </template>
+      <template #footer>
+        <el-button @click="profileVisible = false">取消</el-button>
+        <el-button v-if="profileState === 'ready'" type="primary" :loading="profileSubmitting" :disabled="!profileCanSubmit" @click="submitProfile">生成简历草稿</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -565,6 +688,19 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .diff-block pre { margin: 8px 0 0; padding: 8px; border-radius: 4px; background: #f4f7f3; color: #3f5147; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .change-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
 .change-label { color: #7a8a80; font-size: 11.5px; }
+/* 补全资料：入口跟着指标表走，每个报告一行；窄屏整行按钮更好点。 */
+.profile-entry { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e7ede8; }
+.profile-reports { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
+.profile-reports li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #dbe3dc; border-radius: 8px; background: #fff; }
+.profile-report-label { color: #3f5147; font-size: 12.5px; overflow-wrap: anywhere; }
+.profile-note { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eef6f1; color: #1f5a42; font-size: 12.5px; line-height: 1.5; }
+/* 问题多时弹窗内部滚动，避免把页面撑高；移动端取消高度限制。 */
+.profile-questions { display: grid; gap: 12px; max-height: 56vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.profile-question { display: grid; gap: 6px; padding: 12px; border: 1px solid #e1e8e2; border-radius: 8px; background: #fbfdfb; }
+.profile-question-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.profile-requirement { color: #22302a; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.profile-field { display: grid; gap: 6px; color: #3f5147; font-size: 13px; }
+.profile-error { margin: 10px 0 0; color: #8e302d; font-size: 12.5px; }
 @media (max-width: 900px) {
   .report-list { grid-template-columns: 1fr; }
   .change-grid { grid-template-columns: 1fr; }
@@ -575,5 +711,7 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
   .export-links { justify-content: flex-start; }
   .compare-actions { flex-direction: column; align-items: stretch; }
   .diff-picker label { min-width: 0; width: 100%; }
+  .profile-reports li { width: 100%; justify-content: space-between; }
+  .profile-questions { max-height: none; }
 }
 </style>

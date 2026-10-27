@@ -691,7 +691,7 @@ onMounted(() => {
               </div>
             </li>
           </ol>
-          <p v-else class="hint">这份提纲没有问题，可关闭后重新生成。</p>
+          <p v-else class="hint">这份提纲没有问题。</p>
 
           <label class="field prep-weaknesses">
             <span>事实缺口（每行一条）</span>

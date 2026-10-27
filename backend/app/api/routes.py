@@ -21,6 +21,7 @@ from app.schemas.application import ApplicationCreateIn, ApplicationOut, Applica
 from app.schemas.cover_letter import CoverLetterOut, CoverLetterUpdateIn
 from app.schemas.interview_prep import InterviewPrepOut, InterviewPrepUpdateIn
 from app.schemas.compare_summary import CompareSummaryIn
+from app.schemas.profile_completion import ProfileDraftIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
 from app.services import account as account_service
@@ -37,6 +38,7 @@ from app.services.documents import create_document, get_document, list_published
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
 from app.services import cover_letters as cover_letter_service
 from app.services import interview_preps as interview_prep_service
+from app.services import profile_completion as profile_completion_service
 from app.services.application_stats import application_stats
 from app.services.application_export import export_rows as application_export_rows, to_csv as applications_to_csv, to_xlsx as applications_to_xlsx
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
@@ -568,6 +570,28 @@ def export_match_pdf(mid: str, session: Session = Depends(db), owner: str = Depe
         media_type="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="match-report.pdf"', "X-Page-Count": str(pages)},
     )
+
+@router.get("/matches/{mid}/profile-questions")
+def profile_questions(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-13：把匹配报告的缺口转成具体问题；只读，不写任何数据。"""
+    try:
+        return profile_completion_service.generate_profile_questions(session, owner, mid)
+    except ValueError as exc:
+        err(str(exc), 404)
+
+
+@router.post("/matches/{mid}/profile-draft")
+def profile_draft(mid: str, payload: ProfileDraftIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-13：用户回答生成新简历草稿；原 confirmed 不变，也不自动确认。"""
+    try:
+        return profile_completion_service.create_profile_draft(
+            session, owner, mid, [answer.model_dump() for answer in payload.answers]
+        )
+    except ValueError as exc:
+        code = str(exc)
+        # 匹配/源版本不存在或越权统一 404；空答案等业务错误 400。
+        err(code, 404 if code in {"match_not_found", "version_not_found"} else 400)
+
 
 @router.get("/matches/{mid}")
 def match_report(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
