@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.api.auth_deps import current_owner, current_user
 from app.core.config import settings
-from app.models import AIRun, Application, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion, User
+from app.models import AIRun, Application, Document, File, FileText, Resume, ResumeVersion, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion, User, Notification
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut
-from app.schemas.auth import ChangePasswordIn, LoginIn, RegisterIn, UserOut
+from app.schemas.auth import ChangePasswordIn, DeleteAccountIn, LoginIn, RegisterIn, UserOut
 from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
@@ -19,6 +19,10 @@ from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
+from app.services import account as account_service
+from app.services import notifications as notification_service
+from app.services import recycle as recycle_service
+from app.services.storage import storage_path
 from app.services.compare import compare_matches, diff_resume_versions, render_match_markdown
 from app.services.job_versions import create_version as create_job_version, diff_versions, list_versions
 from app.services.resumes import *
@@ -105,23 +109,6 @@ def clean_filename(raw: str, suffix: str) -> str:
         name=name[:keep]+suffix if keep>0 else ""
     return name
 
-def storage_path(key: str) -> Path:
-    """把存储键解析为绝对路径，并断言仍在 STORAGE_DIR 之下。
-
-    为什么存储键随机：键不含用户输入，既杜绝路径穿越，也避免同名文件互相覆盖；
-    数据库只存这个随机键，真实路径永不返回给客户端（docs/02 §10.2）。
-    为什么写盘前还要 resolve 校验：这是纵深防御。即使键生成逻辑以后被改坏、
-    历史数据被污染或存在指向目录外的符号链接，也必须在触碰磁盘前拦下，
-    不能让任何读写越过存储根目录。
-    """
-    # 键必须是“单层文件名”：拒绝空键、. / ..、以及带路径分隔符的旧数据/恶意键，
-    # 只靠 resolve 会把根目录或子目录也当作合法目标。
-    if not key or key in {".",".."} or "/" in key or "\\" in key: raise ValueError("storage_path_invalid_key")
-    root=settings.storage_dir.resolve()
-    path=(root/key).resolve()
-    if not path.is_relative_to(root): raise ValueError("storage_path_outside_root")
-    return path
-
 def validate_upload(suffix: str, data: bytes) -> None:
     """按扩展名校验魔数/结构，避免仅凭扩展名就把任意内容写入存储。
 
@@ -177,7 +164,7 @@ def extract_file(session, row, task):
 @router.get("/files")
 def list_files(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """资料库列表：返回文件名/大小/提取状态，不返回正文；正文走 /files/{id}/text。"""
-    rows = session.query(File).filter_by(owner_id=owner).order_by(File.created_at.desc()).limit(200).all()
+    rows = session.query(File).filter_by(owner_id=owner).filter(File.deleted_at.is_(None)).order_by(File.created_at.desc()).limit(200).all()
     latest_text = {}
     for row in session.query(FileText).filter_by(owner_id=owner).order_by(FileText.created_at.desc()).all():
         latest_text.setdefault(row.file_id, row)
@@ -196,9 +183,21 @@ def list_files(session: Session = Depends(db), owner: str = Depends(current_owne
 
 @router.get("/files/{fid}/text", response_model=TextOut)
 def file_text(fid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
+    # 回收站里的文件不能再读正文：列表已隐藏，单条接口也必须一致，避免绕过 UI。
+    file_row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if not file_row: err("text_not_found",404)
     row=session.query(FileText).filter_by(file_id=fid,owner_id=owner).order_by(FileText.created_at.desc()).first()
     if not row: err("text_not_found",404)
     return row
+
+@router.delete("/files/{fid}")
+def delete_file(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-06：文件移入回收站；列表与正文接口随即隐藏。"""
+    try:
+        return recycle_service.soft_delete(session, owner, "file", fid)
+    except ValueError as exc:
+        err(str(exc), 404)
+
 @router.get("/tasks")
 def list_tasks(limit: int = 20, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """最近任务（上传提取/AI/PDF）；只给状态与错误码，不返回正文。"""
@@ -225,8 +224,11 @@ def task_status(tid:str, session:Session=Depends(db), owner: str = Depends(curre
 def task_cancel(tid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
     task=session.query(Task).filter_by(id=tid,owner_id=owner).first()
     if not task: err("task_not_found",404)
+    previous_status = task.status
     if task.status=="queued": task.status="cancelled"
     elif task.status=="running": task.cancel_requested=True
+    # 排队任务直接取消也是真实终态变化；Worker 不会再领取它，所以通知必须在这里补写。
+    notification_service.notify_terminal(session, task, previous_status)
     session.commit(); return {"id":task.id,"status":task.status,"cancel_requested":task.cancel_requested}
 @router.post("/tasks/{tid}/retry")
 def task_retry(tid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
@@ -241,6 +243,14 @@ def read(rid:str, session:Session=Depends(db), owner: str = Depends(current_owne
     r=get_resume(session,owner,rid)
     if not r: err("resume_not_found",404)
     return r
+
+@router.delete("/resumes/{rid}")
+def delete_resume(rid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-06：移入回收站（软删除），返回删除时间与 7 天后过期时间。"""
+    try:
+        return recycle_service.soft_delete(session, owner, "resume", rid)
+    except ValueError as exc:
+        err(str(exc), 404)
 
 @router.get("/resumes", response_model=list[ResumeOut])
 def read_resumes(session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -323,6 +333,14 @@ def read_jobs(session: Session = Depends(db), owner: str = Depends(current_owner
             } for requirement in version.requirements],
         } for version in job.versions],
     } for job in list_jobs(session, owner)]
+
+@router.delete("/jobs/{job_id}")
+def delete_job(job_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-06：岗位移入回收站；其版本/要求保留，恢复后继续可用。"""
+    try:
+        return recycle_service.soft_delete(session, owner, "job", job_id)
+    except ValueError as exc:
+        err(str(exc), 404)
 
 @router.get("/jobs/{job_id}/versions")
 def job_versions(job_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -540,7 +558,8 @@ def download_document(did: str, session: Session = Depends(db), owner: str = Dep
     if not document: err("document_not_found", 404)
     if document.status != "ready" or not document.file_id: err("document_not_ready", 409)
     file_row = session.get(File, document.file_id)
-    if file_row is None: err("document_file_missing", 404)
+    # 生成文件被移入回收站后不再提供下载，避免通过文档接口绕过回收站。
+    if file_row is None or file_row.deleted_at is not None: err("document_file_missing", 404)
     path = storage_path(file_row.storage_key)
     if not path.exists(): err("document_file_missing", 404)
     return FileResponse(path, media_type="application/pdf", filename=file_row.filename)
@@ -606,6 +625,23 @@ def update_application_status(aid: str, payload: ApplicationStatusIn, session: S
 
 # ===== Step 7 工作台/设置 =====
 
+@router.get("/notifications")
+def list_notifications_route(session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """只返回当前账号最近 50 条通知摘要，不返回业务正文。"""
+    rows = notification_service.list_notifications(session, owner)
+    return [{"id": row.id, "kind": row.kind, "title": row.title, "body": row.body, "read_at": row.read_at, "created_at": row.created_at} for row in rows]
+
+@router.post("/notifications/read-all")
+def read_all_notifications(session: Session = Depends(db), owner: str = Depends(current_owner)):
+    return {"updated": notification_service.mark_all_read(session, owner)}
+
+@router.post("/notifications/{nid}/read")
+def read_notification(nid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    row = notification_service.mark_read(session, owner, nid)
+    if row is None:
+        err("notification_not_found", 404)
+    return {"id": row.id, "read_at": row.read_at}
+
 @router.get("/overview")
 def overview(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """工作台概览：只返回计数、状态与最近投递，不返回简历/JD 正文。"""
@@ -615,3 +651,46 @@ def overview(session: Session = Depends(db), owner: str = Depends(current_owner)
 def meta():
     """设置/关于页：Dify 配置是否就绪 + 隐私边界 + 版本；不下发密钥。"""
     return app_meta()
+
+# ===== V1.1 Batch C：回收站（FUT-06）与账号数据（FUT-07） =====
+
+@router.get("/recycle-bin")
+def recycle_bin(session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """当前账号回收站：三类已删除对象的标题与过期时间，按删除时间倒序。"""
+    return recycle_service.list_items(session, owner)
+
+@router.post("/recycle-bin/{kind}/{object_id}/restore")
+def restore_recycled(kind: str, object_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """恢复回收站对象；不存在/越权 404，唯一键冲突 400。"""
+    try:
+        return recycle_service.restore(session, owner, kind, object_id)
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) == "not_found" else 400)
+
+@router.post("/recycle-bin/{kind}/{object_id}/purge")
+def purge_recycled(kind: str, object_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """彻底删除；被投递/文档引用时返回 400 object_in_use。"""
+    try:
+        return recycle_service.purge(session, owner, kind, object_id)
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) == "not_found" else 400)
+
+@router.get("/account/export")
+def export_account(session: Session = Depends(db), owner: str = Depends(current_owner), user: User = Depends(current_user)):
+    """导出当前账号数据 ZIP：JSON 元数据 + 上传文件，不加密、不含密钥/内部路径。"""
+    data = account_service.export_account(session, user)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="career-studio-export.zip"'},
+    )
+
+@router.delete("/account")
+def delete_account(payload: DeleteAccountIn, response: Response, session: Session = Depends(db), user: User = Depends(current_user)):
+    """注销账号：校验密码与确认文字，删除全部业务数据/文件/会话/用户；失败整体回滚。"""
+    try:
+        account_service.delete_account(session, user, payload.password, payload.confirm)
+    except ValueError as exc:
+        err(str(exc), 400)
+    response.delete_cookie(settings.auth_cookie_name, path="/")
+    return {"status": "account_deleted"}

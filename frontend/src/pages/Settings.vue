@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElCollapse, ElCollapseItem, ElForm, ElFormItem, ElInput, ElMessage, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElCollapse, ElCollapseItem, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElSkeleton, ElTag } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { changePassword, currentUser } from '../auth'
+import { changePassword, currentUser, errorText } from '../auth'
 
 /** 设置/关于：只读展示 Dify 配置是否就绪、隐私边界与版本；密钥永不下发。 */
 type Channel = { configured: boolean; published: boolean; evaluated: boolean; version: string }
@@ -58,6 +58,91 @@ async function submitPassword() {
     passwordError.value = cause instanceof Error ? cause.message : '修改密码失败'
   } finally {
     changingPassword.value = false
+  }
+}
+
+/**
+ * 数据与账号：导出和注销都会影响账号本身，单独一组状态，
+ * 避免和上面的改密表单互相覆盖错误提示。
+ */
+const exporting = ref(false)
+const exportError = ref('')
+const deleteForm = reactive({ password: '', confirm: '' })
+const deleting = ref(false)
+const deleteError = ref('')
+const canDelete = computed(() => deleteForm.password.length > 0 && deleteForm.confirm === '注销账号' && !deleting.value)
+
+/** 解析后端错误体；message 与 code 相同（后端常见）时按错误码翻译成中文。 */
+async function errorBody(response: Response, fallback: string) {
+  try {
+    const body = await response.json()
+    const code = typeof body?.detail?.code === 'string' ? body.detail.code : ''
+    const text = typeof body?.detail?.message === 'string' ? body.detail.message : ''
+    if (text && text !== code) return text
+    return code ? errorText(response.status, code) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * 导出：用 fetch 拿 Blob，才能把 401/500 变成可读错误；
+ * 直接 window.location 跳转会把错误响应也当成下载文件。
+ */
+async function exportData() {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const response = await fetch('/api/account/export')
+    if (!response.ok) throw new Error(await errorBody(response, '导出失败，请稍后重试'))
+    const blob = await response.blob()
+    const disposition = response.headers.get('content-disposition') || ''
+    const matched = /filename\*?=(?:UTF-8'')?["']?([^"';]+)/i.exec(disposition)
+    const filename = matched ? decodeURIComponent(matched[1]) : 'career-studio-export.zip'
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    // 立即 revoke 在部分浏览器会取消下载，等一拍再释放。
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  } catch (cause) {
+    exportError.value = cause instanceof Error ? cause.message : '导出失败'
+  } finally {
+    exporting.value = false
+  }
+}
+
+/** 注销：确认文字匹配前按钮保持禁用，再叠加一次 MessageBox，降低误触概率。 */
+async function deleteAccount() {
+  if (!canDelete.value) return
+  try {
+    await ElMessageBox.confirm('账号和全部数据将被永久删除，且无法恢复。', '注销账号', {
+      type: 'warning',
+      confirmButtonText: '注销并删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger',
+    })
+  } catch {
+    return
+  }
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    const response = await fetch('/api/account', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: deleteForm.password, confirm: deleteForm.confirm }),
+    })
+    if (!response.ok) throw new Error(await errorBody(response, '注销失败，请稍后重试'))
+    currentUser.value = null
+    ElMessage.success('账号已注销')
+    await router.replace('/login')
+  } catch (cause) {
+    deleteError.value = cause instanceof Error ? cause.message : '注销失败'
+  } finally {
+    deleting.value = false
   }
 }
 
@@ -160,6 +245,31 @@ onMounted(load)
       </section>
 
       <section class="panel">
+        <h2>数据与账号</h2>
+        <p class="panel-lede">导出会打包当前账号的数据；注销会删除账号和全部数据。两个操作都只影响你自己。</p>
+        <div class="data-grid">
+          <article class="data-card">
+            <strong>导出数据</strong>
+            <p>下载一个 ZIP 包，包含简历、岗位、文件索引与投递记录。</p>
+            <el-button :loading="exporting" @click="exportData">导出数据</el-button>
+            <p v-if="exportError" class="danger-text" role="alert">{{ exportError }}</p>
+          </article>
+          <article class="data-card danger-card">
+            <strong>注销账号</strong>
+            <p>永久删除本机上的账号和全部数据。需要密码，并输入“注销账号”确认。</p>
+            <label class="danger-field">密码
+              <el-input v-model="deleteForm.password" type="password" show-password autocomplete="current-password" />
+            </label>
+            <label class="danger-field">确认文字
+              <el-input v-model="deleteForm.confirm" placeholder="注销账号" autocomplete="off" />
+            </label>
+            <el-button type="danger" :disabled="!canDelete" :loading="deleting" @click="deleteAccount">注销账号</el-button>
+            <p v-if="deleteError" class="danger-text" role="alert">{{ deleteError }}</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel">
         <h2>关于</h2>
         <p class="panel-lede">{{ meta.name }} · MVP 本地版。技术栈：{{ meta.stack.join(' / ') }}。</p>
         <p class="muted">真实 Dify 连接仍是发布前的外部阻塞项；未完成前不要宣称 AI 已上线。</p>
@@ -189,5 +299,12 @@ dd { margin: 3px 0 0; color: #22302a; font-weight: 600; }
 .muted { margin: 0; color: #7a8a80; font-size: 13px; }
 .pw-alert { margin-bottom: 14px; }
 .pw-form { max-width: 420px; }
-@media (max-width: 760px) { .facts, .channels { grid-template-columns: 1fr; } .page-head { flex-direction: column; } }
+.data-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.data-card { display: grid; gap: 10px; align-content: start; padding: 14px; border: 1px solid #e4eae5; border-radius: 8px; background: #fff; }
+.data-card strong { color: #22302a; }
+.data-card p { margin: 0; color: #7a8a80; font-size: 12.5px; line-height: 1.55; }
+.danger-card { border-color: #eccfcc; background: #fffafa; }
+.danger-field { display: grid; gap: 6px; color: #52645a; font-size: 12.5px; }
+.danger-text { margin: 0; color: #8e302d; font-size: 12.5px; line-height: 1.5; }
+@media (max-width: 760px) { .facts, .channels, .data-grid { grid-template-columns: 1fr; } .page-head { flex-direction: column; } }
 </style>

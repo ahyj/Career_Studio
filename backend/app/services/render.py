@@ -139,6 +139,8 @@ def render_document(db: Session, document: Document) -> Document:
     template_version = db.query(TemplateVersion).filter_by(id=document.template_version_id).first()
     if version is None:
         raise ValueError("version_not_found")
+    if version.resume.deleted_at is not None:
+        raise ValueError("resume_deleted")
     if template_version is None or not template_version.published:
         raise ValueError("template_not_published")
 
@@ -168,6 +170,8 @@ def render_preview(db: Session, owner: str, version_id: str, template_version_id
     version = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner).first()
     if version is None:
         raise ValueError("version_not_found")
+    if version.resume.deleted_at is not None:
+        raise ValueError("resume_deleted")
     if version.status != "confirmed":
         raise ValueError("confirmed_version_required")
     template_version = db.query(TemplateVersion).filter_by(id=template_version_id).first()

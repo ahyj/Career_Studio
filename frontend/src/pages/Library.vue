@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElDialog, ElDrawer, ElEmpty, ElMessage, ElMessageBox, ElSkeleton, ElTag } from 'element-plus'
 
 /** 资料库：上传 md/docx/pdf，查看提取状态与文本；正文不直接进列表响应。 */
 type FileRow = {
@@ -105,6 +105,28 @@ async function viewText(row: FileRow) {
   }
 }
 
+/** 删除文件（软删除进回收站）；成功后重拉列表，提取状态等派生信息一并刷新。 */
+async function removeFile(row: FileRow) {
+  try {
+    await ElMessageBox.confirm(`删除「${row.filename}」后将进入回收站，可在回收站恢复。`, '删除文件', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger',
+    })
+  } catch {
+    return
+  }
+  try {
+    const response = await fetch(`/api/files/${row.id}`, { method: 'DELETE' })
+    if (!response.ok) throw new Error(await message(response, '删除失败，请稍后重试'))
+    ElMessage.success('文件已删除，可在回收站恢复')
+    await load()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '删除失败'
+  }
+}
+
 function formatSize(size: number) {
   if (size < 1024) return `${size} B`
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
@@ -185,7 +207,10 @@ onMounted(() => {
           <small>{{ row.mime_type }} · {{ formatSize(row.size) }} · {{ formatDate(row.created_at) }}</small>
         </div>
         <el-tag :type="textType(row.text_status)" effect="plain" size="small">{{ textLabel(row.text_status) }}</el-tag>
-        <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
+        <div class="file-actions">
+          <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
+          <el-button size="small" type="danger" plain @click="removeFile(row)">删除</el-button>
+        </div>
       </li>
     </ul>
 
@@ -233,8 +258,9 @@ h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: c
 .file-mark.succeeded { background: #2f7d5b; }
 .file-mark.failed { background: #b4552d; }
 .file-main { display: grid; gap: 2px; min-width: 0; }
+.file-actions { display: flex; gap: 8px; }
 .file-main strong { color: #22302a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-main small { color: #7a8a80; font-size: 12px; }
 .text-body { margin: 0; max-height: 60vh; overflow: auto; padding: 14px; border-radius: 6px; background: #f6f8f6; color: #2d3e34; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
-@media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } }
+@media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } .file-actions { grid-column: 2 / -1; justify-self: end; } }
 </style>

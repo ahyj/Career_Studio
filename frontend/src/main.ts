@@ -16,6 +16,8 @@ const routes = [
   { path: '/documents', component: () => import('./pages/Documents.vue') },
   { path: '/applications', component: () => import('./pages/Applications.vue') },
   { path: '/library', component: () => import('./pages/Library.vue') },
+  { path: '/notifications', component: () => import('./pages/Notifications.vue') },
+  { path: '/recycle', component: () => import('./pages/Recycle.vue') },
   { path: '/settings', component: () => import('./pages/Settings.vue') },
 ]
 

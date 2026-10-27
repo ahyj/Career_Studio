@@ -5,7 +5,9 @@ from app.models import Resume, ResumeVersion, ResumeItem
 from app.schemas.common import ItemIn
 def create_resume(db: Session, owner: str, title: str):
     r=Resume(owner_id=owner,title=title); v=ResumeVersion(resume_id=r.id,owner_id=owner,number=1,title=title); r.versions=[v]; db.add(r); db.commit(); db.refresh(r); return r
-def get_resume(db, owner, rid): return db.query(Resume).filter_by(id=rid,owner_id=owner).first()
+def get_resume(db, owner, rid):
+    """读取未删除的简历；回收站对象对读取方等价于不存在。"""
+    return db.query(Resume).filter(Resume.id == rid, Resume.owner_id == owner, Resume.deleted_at.is_(None)).first()
 def save_items(db, owner, version, revision: int, items: list[ItemIn]):
     """整体替换草稿条目，并用 revision 做乐观锁。
 

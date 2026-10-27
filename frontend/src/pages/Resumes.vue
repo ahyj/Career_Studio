@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { buildSaveItems, type ResumeItem } from './resumeSave'
 
 /** 简历页提供版本编辑和证据定位目标，确认版本仍由后端锁定。 */
@@ -8,6 +9,7 @@ type ResumeVersion = { id: string; number: number; status: string; title: string
 type Resume = { id: string; title: string; versions: ResumeVersion[] }
 
 const route = useRoute()
+const router = useRouter()
 const title = ref('我的简历')
 const resume = ref<Resume>()
 const resumeId = ref('')
@@ -186,6 +188,41 @@ async function restoreVersion(id: string) {
   if (response.ok) await loadResume(resume.value!.id)
 }
 
+/**
+ * 删除当前简历（软删除进回收站）。
+ * 确认后清空页面：继续编辑一个已删除的简历只会反复报错。
+ */
+async function deleteResume() {
+  const current = resume.value
+  if (!current) return
+  try {
+    await ElMessageBox.confirm(`删除「${current.title || '未命名简历'}」后将进入回收站，可在回收站恢复。`, '删除简历', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger',
+    })
+  } catch {
+    return
+  }
+  try {
+    const response = await fetch(`/api/resumes/${current.id}`, { method: 'DELETE' })
+    if (!response.ok) throw new Error('删除失败，请稍后重试')
+    ElMessage.success('简历已删除，可在回收站恢复')
+    resume.value = undefined
+    resumeId.value = ''
+    selectedVersionId.value = ''
+    name.value = ''
+    confirmChecked.value = false
+    state.value = 'empty'
+    // 清掉地址栏里的 resume_id，避免刷新后又去加载已删除的简历。
+    void router.replace('/resumes')
+  } catch (cause) {
+    saveError.value = cause instanceof Error ? cause.message : '删除失败'
+    saveRetryable.value = false
+  }
+}
+
 /** 页面级错误重试：已加载过简历则重新拉取，否则重新创建。 */
 function retry() {
   if (resumeId.value) void loadResume(resumeId.value, selectedVersionId.value || undefined)
@@ -233,6 +270,7 @@ onMounted(() => {
           <span class="save-status" role="status" aria-live="polite">{{ saving ? '保存中…' : saveNotice }}</span>
           <label v-if="activeVersion.status === 'draft'" class="confirm-check"><input v-model="confirmChecked" type="checkbox" /> 我已核对条目中的事实</label>
           <button :disabled="activeVersion.status === 'confirmed' || !confirmChecked" :title="activeVersion.status === 'confirmed' ? '已确认版本只读，不能再次确认' : (!confirmChecked ? '请先勾选“我已核对条目中的事实”' : undefined)" :aria-describedby="activeVersion.status === 'confirmed' ? 'readonly-hint' : undefined" @click="confirmVersion">确认版本</button>
+          <button class="danger" @click="deleteResume">删除简历</button>
         </div>
       </div>
       <p v-if="saveError" class="notice error inline" role="alert">{{ saveError }}<button v-if="saveRetryable" @click="save">重试保存</button></p>
@@ -247,5 +285,5 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.resume-page{max-width:900px}.toolbar{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}.toolbar label,label{display:grid;gap:6px;color:#52645a}.toolbar-actions{display:flex;align-items:center;gap:12px}.confirm-check{display:flex!important;align-items:center;gap:6px;font-size:13px;color:#3f5147;white-space:nowrap}.confirm-check input{width:16px;height:16px}.save-status{min-width:56px;text-align:right;color:#28664f;font-size:13px}.toolbar select,input{padding:8px;border:1px solid #bdc9c0;border-radius:4px;font:inherit}.notice,.empty{padding:40px;background:#fff;border:1px dashed #bdc9c0;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice.inline{padding:12px 16px;margin:0 0 16px}.notice button{margin-left:8px}.subtle{color:#75847b}.items{display:grid;gap:10px;padding:0;list-style:none}.items li{padding:14px;background:#fff;border:1px solid #d8e0da;border-radius:6px;scroll-margin-top:24px}.items li:target{border-color:#28664f;box-shadow:0 0 0 3px #d8eee0}.items pre{white-space:pre-wrap;color:#52645a}button{padding:8px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}iframe{width:100%;height:480px;border:1px solid #d8e0da;margin-top:20px}.preview-head{display:flex;align-items:baseline;gap:10px;margin-top:20px}.preview-head h3{margin:0}.preview-head iframe{margin-top:8px}.page-count{color:#28664f;font-size:13px}.subtle-inline{color:#7a8a80}
+.resume-page{max-width:900px}.toolbar{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:16px}.toolbar label,label{display:grid;gap:6px;color:#52645a}.toolbar-actions{display:flex;align-items:center;gap:12px}.confirm-check{display:flex!important;align-items:center;gap:6px;font-size:13px;color:#3f5147;white-space:nowrap}.confirm-check input{width:16px;height:16px}.save-status{min-width:56px;text-align:right;color:#28664f;font-size:13px}.toolbar select,input{padding:8px;border:1px solid #bdc9c0;border-radius:4px;font:inherit}.notice,.empty{padding:40px;background:#fff;border:1px dashed #bdc9c0;border-radius:8px}.notice.error{border-color:#e3b8b4;color:#8e302d}.notice.inline{padding:12px 16px;margin:0 0 16px}.notice button{margin-left:8px}.subtle{color:#75847b}.items{display:grid;gap:10px;padding:0;list-style:none}.items li{padding:14px;background:#fff;border:1px solid #d8e0da;border-radius:6px;scroll-margin-top:24px}.items li:target{border-color:#28664f;box-shadow:0 0 0 3px #d8eee0}.items pre{white-space:pre-wrap;color:#52645a}button{padding:8px 14px;border:1px solid #bdc9c0;border-radius:4px;background:#fff;cursor:pointer;font:inherit}button:disabled{cursor:not-allowed;opacity:.48}iframe{width:100%;height:480px;border:1px solid #d8e0da;margin-top:20px}.preview-head{display:flex;align-items:baseline;gap:10px;margin-top:20px}.preview-head h3{margin:0}.preview-head iframe{margin-top:8px}.page-count{color:#28664f;font-size:13px}.subtle-inline{color:#7a8a80}.toolbar-actions .danger{border-color:#e3b8b4;color:#8e302d}
 </style>

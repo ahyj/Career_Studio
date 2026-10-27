@@ -2,6 +2,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from app.db.session import SessionLocal
 from app.models import Task
+from app.services.notifications import notify_terminal
+from app.services.recycle import purge_all_expired
 
 def claim(session):
     now=datetime.now(timezone.utc)
@@ -33,16 +35,34 @@ def run_once(client=None):
             else:
                 try:
                     render_document(session, document)
+                    # 成功也要落终态：否则任务停在 running，租约过期后被反复领取、永远无法通知。
+                    task.status = "succeeded"
                 except Exception as error:
                     # 浏览器/存储等非业务异常也要落到 failed，否则任务会永远停在 running，
                     # 文档也停在 rendering；具体错误码保留可读原因，便于用户重试。
                     task.status = "failed"
                     task.error_code = str(error) if isinstance(error, ValueError) else "document_render_failed"
         else: task.status="failed"; task.error_code="UNREGISTERED_TASK"
+        # claim 已把状态置为 running；终态变化才写通知，避免重复提醒。
+        notify_terminal(session, task, previous_status="running")
         session.commit(); return True
 
+# 过期回收站清理不必每秒跑：60 秒一次足够，避免每个循环都扫三张表。
+_PURGE_INTERVAL_SECONDS = 60
+_last_purge = 0.0
+
 def run_forever(interval=1):
+    global _last_purge
     while True:
+        now_mono = time.monotonic()
+        if now_mono - _last_purge >= _PURGE_INTERVAL_SECONDS:
+            _last_purge = now_mono
+            with SessionLocal() as session:
+                try:
+                    purge_all_expired(session)
+                except Exception:
+                    # 清理是后台维护动作，失败不能带崩 Worker；下一轮再试。
+                    session.rollback()
         run_once(); time.sleep(interval)
 
 if __name__ == "__main__": run_forever()

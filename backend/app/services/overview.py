@@ -10,13 +10,41 @@ from app.models import Application, Document, Job, JobVersion, Match, Resume, Re
 
 
 def overview(db: Session, owner: str) -> dict:
-    """首页概览：计数 + 最近投递 + 待办提示，够用即可，不做分析报表。"""
-    resumes = db.query(Resume).filter_by(owner_id=owner).count()
-    confirmed_versions = db.query(ResumeVersion).filter_by(owner_id=owner, status="confirmed").count()
-    jobs = db.query(Job).filter_by(owner_id=owner).count()
-    confirmed_jobs = db.query(JobVersion).filter_by(owner_id=owner, status="confirmed").count()
-    matches = db.query(Match).filter_by(owner_id=owner).count()
-    ready_documents = db.query(Document).filter_by(owner_id=owner, status="ready").count()
+    """首页概览：计数 + 最近投递 + 待办提示，够用即可，不做分析报表。
+
+    回收站里的简历/岗位（及其版本、匹配、文档）不计入统计，避免首页把已删除
+    对象当成“还在用”的数据。
+    """
+    resumes = db.query(Resume).filter(Resume.owner_id == owner, Resume.deleted_at.is_(None)).count()
+    confirmed_versions = (
+        db.query(ResumeVersion)
+        .join(Resume, Resume.id == ResumeVersion.resume_id)
+        .filter(ResumeVersion.owner_id == owner, ResumeVersion.status == "confirmed", Resume.deleted_at.is_(None))
+        .count()
+    )
+    jobs = db.query(Job).filter(Job.owner_id == owner, Job.deleted_at.is_(None)).count()
+    confirmed_jobs = (
+        db.query(JobVersion)
+        .join(Job, Job.id == JobVersion.job_id)
+        .filter(JobVersion.owner_id == owner, JobVersion.status == "confirmed", Job.deleted_at.is_(None))
+        .count()
+    )
+    matches = (
+        db.query(Match)
+        .join(ResumeVersion, ResumeVersion.id == Match.resume_version_id)
+        .join(Resume, Resume.id == ResumeVersion.resume_id)
+        .join(JobVersion, JobVersion.id == Match.job_version_id)
+        .join(Job, Job.id == JobVersion.job_id)
+        .filter(Match.owner_id == owner, Resume.deleted_at.is_(None), Job.deleted_at.is_(None))
+        .count()
+    )
+    ready_documents = (
+        db.query(Document)
+        .join(ResumeVersion, ResumeVersion.id == Document.resume_version_id)
+        .join(Resume, Resume.id == ResumeVersion.resume_id)
+        .filter(Document.owner_id == owner, Document.status == "ready", Resume.deleted_at.is_(None))
+        .count()
+    )
     applications = db.query(Application).filter_by(owner_id=owner).all()
 
     by_status: dict[str, int] = {}

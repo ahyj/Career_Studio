@@ -295,3 +295,11 @@
 - 无新表/迁移；所有新路由带会话 owner；旧匹配/投递引用不漂移。
 - 验证：pytest **163 passed**；前端 tsc/vitest（21）/build 通过；PG 登录后版本/对比/导出 API 200；Edge 对比 2 份报告指标表 7 行。
 - 限制：AI 对比摘要未接新 workflow；报告导出仅 Markdown；岗位 diff 以 category+text 为键，简历 diff 对跨版本 id 做 item_type+position 配对。
+
+## V1.1 批次 C：通知、回收站、导出与注销（2026-10-27）
+
+- 0011 notifications + Worker 终态通知；0012 软删除 `resumes/jobs/files.deleted_at`；GET/read/read-all 通知 API；回收站 list/restore/purge（7天过期由 Worker 每60秒清理，被投递/文档引用拒绝）。
+- `GET /api/account/export` ZIP（JSON + 文件，不加密、不含密钥/内部路径）；`DELETE /api/account` 密码 + “注销账号”确认，整体事务删除业务数据/文件/会话/账号。
+- 前端新增 `/notifications`、`/recycle`、侧栏两项与未读角标；Settings 数据与账号面板；Resumes/Jobs/Library 增加删除入口。
+- 验证：pytest **183 passed**；前端 vitest 26/tsc/build 通过；PG 通知/回收站/导出/软删/purge 冒烟；Edge 三页加载无错误。
+- 限制：注销未在真实 admin 数据执行；导出同步；通知仅站内；导航位置与 docs/01 建议不一致，待文档统一。

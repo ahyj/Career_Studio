@@ -25,7 +25,8 @@ def _summary(version: JobVersion) -> dict:
 
 
 def _owned_job(db: Session, owner: str, job_id: str) -> Job:
-    job = db.query(Job).filter_by(id=job_id, owner_id=owner).first()
+    # 回收站里的岗位不能再新建版本或查看版本历史。
+    job = db.query(Job).filter(Job.id == job_id, Job.owner_id == owner, Job.deleted_at.is_(None)).first()
     if job is None:
         raise ValueError("job_not_found")
     return job

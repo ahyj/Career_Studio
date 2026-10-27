@@ -61,12 +61,12 @@ GENERIC_SHARED = {"能力", "经验", "系统", "管理", "技术", "工作", "�
 
 
 def list_jobs(db, owner):
-    """按当前所有者列出岗位版本和结构化要求。"""
-    return db.query(Job).filter_by(owner_id=owner).order_by(Job.created_at.desc()).all()
+    """按当前所有者列出岗位版本和结构化要求；回收站里的岗位不再参与匹配选择。"""
+    return db.query(Job).filter(Job.owner_id == owner, Job.deleted_at.is_(None)).order_by(Job.created_at.desc()).all()
 
 def list_resumes(db, owner):
-    """按当前所有者列出简历及版本，供岗位匹配选择。"""
-    return db.query(Resume).filter_by(owner_id=owner).order_by(Resume.created_at.desc()).all()
+    """按当前所有者列出简历及版本，供岗位匹配选择；回收站里的简历不出现。"""
+    return db.query(Resume).filter(Resume.owner_id == owner, Resume.deleted_at.is_(None)).order_by(Resume.created_at.desc()).all()
 
 def update_job_version(db, owner, version_id, title, jd_text):
     """只允许修改草稿 JD，已确认版本必须保持不可变。"""
@@ -297,6 +297,9 @@ def create_match(db, owner, resume_version_id, job_version_id):
     rv = db.query(ResumeVersion).filter_by(id=resume_version_id, owner_id=owner, status="confirmed").first()
     jv = db.query(JobVersion).filter_by(id=job_version_id, owner_id=owner, status="confirmed").first()
     if not rv or not jv: raise ValueError("confirmed_versions_required")
+    # 回收站对象不能用于新建报告：历史报告保留，但新输入必须来自可用对象。
+    if rv.resume.deleted_at is not None: raise ValueError("resume_deleted")
+    if jv.job.deleted_at is not None: raise ValueError("job_deleted")
     reqs = list(jv.requirements)
     if not reqs: raise ValueError("job_has_no_requirements")
     results = [_evaluate(r, rv.items) for r in reqs]

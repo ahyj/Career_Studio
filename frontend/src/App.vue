@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { currentUser, logout } from './auth'
+import { refreshUnread, unreadCount } from './notifications'
 
 /**
  * 根布局：认证页不显示侧栏；登录后侧栏底部展示当前账号与退出入口。
@@ -18,6 +19,23 @@ const ready = ref(false)
 router.isReady().then(() => {
   ready.value = true
 })
+
+// 侧栏未读角标：登录后拉取一次，之后每次导航刷新；失败时 refreshUnread 会清空角标，
+// 不影响页面本身。未登录不请求，避免登录页/退出瞬间打 401。
+watch(
+  currentUser,
+  (user) => {
+    if (user) void refreshUnread()
+    else unreadCount.value = null
+  },
+  { immediate: true },
+)
+watch(
+  () => route.path,
+  () => {
+    if (currentUser.value) void refreshUnread()
+  },
+)
 
 async function signOut() {
   await logout()
@@ -38,6 +56,11 @@ async function signOut() {
         <RouterLink to="/documents">文档</RouterLink>
         <RouterLink to="/applications">投递</RouterLink>
         <RouterLink to="/library">资料库</RouterLink>
+        <RouterLink to="/notifications">
+          通知
+          <span v-if="unreadCount" class="nav-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
+        </RouterLink>
+        <RouterLink to="/recycle">回收站</RouterLink>
         <RouterLink to="/settings">设置</RouterLink>
       </nav>
       <div v-if="currentUser" class="account">
@@ -58,7 +81,9 @@ async function signOut() {
    所以 .shell 锁定视口高度并隐藏溢出，aside 与 main 各自 overflow-y:auto 独立滚动。 */
 .shell{display:flex;height:100vh;height:100dvh;overflow:hidden}
 /* 纵向 flex 让账号区能用 margin-top:auto 贴住侧栏底部，不随导航项高度漂移。 */
-aside{flex:0 0 220px;width:220px;height:100%;overflow-y:auto;border-right:1px solid #d8e0da;padding:28px 24px;background:#eef3ee;display:flex;flex-direction:column}aside h1{font-size:20px;margin:0;color:#28664f}nav{display:grid;gap:8px;margin-top:32px}nav a,nav span{padding:10px 12px;color:#52645a;text-decoration:none;border-radius:6px}nav a.router-link-active{color:#fff;background:#28664f}
+aside{flex:0 0 220px;width:220px;height:100%;overflow-y:auto;border-right:1px solid #d8e0da;padding:28px 24px;background:#eef3ee;display:flex;flex-direction:column}aside h1{font-size:20px;margin:0;color:#28664f}nav{display:grid;gap:8px;margin-top:32px}nav a,nav>span{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;color:#52645a;text-decoration:none;border-radius:6px}nav a.router-link-active{color:#fff;background:#28664f}
+.nav-badge{min-width:18px;padding:1px 6px;border-radius:999px;background:#28664f;color:#fff;font-size:11px;line-height:16px;text-align:center}
+nav a.router-link-active .nav-badge{background:#fff;color:#28664f}
 .account{margin-top:auto;padding-top:18px;border-top:1px solid #d8e0da}
 .account-name{margin:0;font-size:13px;font-weight:600;color:#22302a;overflow-wrap:anywhere}
 .account-role{margin:2px 0 10px;font-size:12px;color:#7a8a80}

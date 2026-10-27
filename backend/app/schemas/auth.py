@@ -20,6 +20,13 @@ class ChangePasswordIn(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class DeleteAccountIn(BaseModel):
+    """注销账号必须同时给出密码与固定确认文字，避免误触。"""
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+    confirm: str = Field(min_length=1, max_length=20)
+
+
 class UserOut(BaseModel):
     id: str
     username: str

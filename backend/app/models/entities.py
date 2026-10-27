@@ -33,12 +33,25 @@ class UserSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class Notification(Base):
+    """V1.1 站内通知：只存摘要，不放业务正文。"""
+    __tablename__ = "notifications"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    owner_id: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 class File(Base):
     __tablename__ = "files"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     owner_id: Mapped[str] = mapped_column(String(64), index=True)
     storage_key: Mapped[str] = mapped_column(String(255), unique=True)
     filename: Mapped[str] = mapped_column(String(255)); mime_type: Mapped[str] = mapped_column(String(120)); size: Mapped[int] = mapped_column(Integer); sha256: Mapped[str] = mapped_column(String(64)); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # 回收站软删除时间：非空即视为已删除，列表/计数/可用性检查都必须过滤（FUT-06）。
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 class FileText(Base):
     __tablename__ = "file_texts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -50,6 +63,8 @@ class Task(Base):
 class Resume(Base):
     __tablename__ = "resumes"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True); title: Mapped[str] = mapped_column(String(200)); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # 软删除时间；非空表示在回收站，7 天后由 Worker 彻底清理。
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     versions: Mapped[list["ResumeVersion"]] = relationship(cascade="all, delete-orphan", back_populates="resume")
 class ResumeVersion(Base):
     __tablename__ = "resume_versions"
@@ -65,6 +80,8 @@ class Job(Base):
     __tablename__ = "jobs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     owner_id: Mapped[str] = mapped_column(String(64), index=True); title: Mapped[str] = mapped_column(String(200)); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # 软删除时间；非空表示在回收站，7 天后由 Worker 彻底清理。
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     versions: Mapped[list["JobVersion"]] = relationship(cascade="all, delete-orphan", back_populates="job")
 
 class JobVersion(Base):

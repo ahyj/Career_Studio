@@ -62,11 +62,15 @@ def create_application(
     job_version = db.query(JobVersion).filter_by(id=job_version_id, owner_id=owner).first()
     if job_version is None:
         raise ValueError("job_version_not_found")
+    if job_version.job.deleted_at is not None:
+        raise ValueError("job_deleted")
     if job_version.status != "confirmed":
         raise ValueError("job_version_not_confirmed")
     resume_version = db.query(ResumeVersion).filter_by(id=resume_version_id, owner_id=owner).first()
     if resume_version is None:
         raise ValueError("version_not_found")
+    if resume_version.resume.deleted_at is not None:
+        raise ValueError("resume_deleted")
     if resume_version.status != "confirmed":
         raise ValueError("confirmed_version_required")
 

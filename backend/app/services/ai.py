@@ -163,6 +163,9 @@ def prepare(db, owner, version_id, item_ids, confirmed, match_id=None, include_c
     version = db.query(ResumeVersion).filter_by(id=version_id, owner_id=owner, status="confirmed").first()
     if not version:
         raise ValueError("confirmed_version_required")
+    # 回收站里的简历不能进入 AI 准备快照，避免把已删除内容再发送给外部服务。
+    if version.resume.deleted_at is not None:
+        raise ValueError("resume_deleted")
     visible = {item.id: item for item in version.items if item.visible}
     if len(set(item_ids)) != len(item_ids) or any(item_id not in visible for item_id in item_ids):
         raise ValueError("ai_item_out_of_scope")
@@ -180,6 +183,8 @@ def prepare(db, owner, version_id, item_ids, confirmed, match_id=None, include_c
             raise ValueError("match_not_found")
         if not job:
             raise ValueError("confirmed_job_required")
+        if job.job.deleted_at is not None:
+            raise ValueError("job_deleted")
         match_items = {item.requirement_id: item for item in match.items}
         scope["match_id"] = match.id
         scope["job"] = {"job_version_id": job.id, "requirements": [{"id": requirement.id, "category": requirement.category, "text": requirement.text, "required": requirement.required, "source_quote": requirement.source_quote, "match_status": match_items[requirement.id].status if requirement.id in match_items else "unknown", "evidence_ids": [evidence["item_id"] for evidence in match_items[requirement.id].evidence if evidence.get("item_id") in item_ids] if requirement.id in match_items else []} for requirement in job.requirements]}
