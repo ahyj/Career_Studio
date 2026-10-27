@@ -164,3 +164,10 @@ class ApplyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version_id: str
     suggestion_ids: list[str] = Field(min_length=1)
+
+
+class AITestIn(BaseModel):
+    """连接测试只接受已登记 workflow 的逻辑名或 id；未知值由服务层拒绝。"""
+
+    model_config = ConfigDict(extra="forbid")
+    workflow: str = Field(min_length=1, max_length=64)

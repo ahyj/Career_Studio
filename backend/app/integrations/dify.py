@@ -6,6 +6,36 @@ from urllib.request import Request, urlopen
 
 from app.core.config import settings
 
+# 已登记的 workflow 映射：逻辑名 → Dify workflow id。
+# 设置页状态、连接测试与 run() 共用这一份映射，避免三处各写一份后漂移。
+WORKFLOW_IDS = {
+    "suggest": "suggest_v1",
+    "audit": "fact_audit_v1",
+    "jd_extract": "jd_extract_v1",
+    "compare": "compare_v1",
+}
+
+
+def resolve_workflow(workflow):
+    """把逻辑名或 workflow id 归一为已登记的 workflow id；未知返回 None。"""
+    if workflow in WORKFLOW_IDS.values():
+        return workflow
+    return WORKFLOW_IDS.get(workflow)
+
+
+def workflow_config(workflow):
+    """返回 workflow 的 (api_key, version, published, evaluated)；未登记返回 None。
+
+    配置只来自环境变量（settings）；调用方不得把 Key 写回数据库或响应。
+    """
+    return {
+        "suggest_v1": (settings.dify_suggest_api_key, settings.dify_suggest_version, settings.dify_suggest_published, settings.dify_suggest_evaluated),
+        "fact_audit_v1": (settings.dify_audit_api_key, settings.dify_audit_version, settings.dify_audit_published, settings.dify_audit_evaluated),
+        # WF-02 目前没有调用方；先登记映射，接入 JD 提取时直接可用。
+        "jd_extract_v1": (settings.dify_jd_extract_api_key, settings.dify_jd_extract_version, settings.dify_jd_extract_published, settings.dify_jd_extract_evaluated),
+        "compare_v1": (settings.dify_compare_api_key, settings.dify_compare_version, settings.dify_compare_published, settings.dify_compare_evaluated),
+    }.get(workflow)
+
 
 class DifyError(Exception):
     """Dify 未配置、超时或返回无效响应时抛出的固定错误。"""
@@ -68,14 +98,7 @@ class DifyClient:
         return {key: value for key, value in data.items() if value is not None}
 
     def run(self, workflow, inputs):
-        workflow_config = {
-            "suggest_v1": (settings.dify_suggest_api_key, settings.dify_suggest_version, settings.dify_suggest_published, settings.dify_suggest_evaluated),
-            "fact_audit_v1": (settings.dify_audit_api_key, settings.dify_audit_version, settings.dify_audit_published, settings.dify_audit_evaluated),
-            # WF-02 目前没有调用方；先登记映射，接入 JD 提取时直接可用。
-            "jd_extract_v1": (settings.dify_jd_extract_api_key, settings.dify_jd_extract_version, settings.dify_jd_extract_published, settings.dify_jd_extract_evaluated),
-            "compare_v1": (settings.dify_compare_api_key, settings.dify_compare_version, settings.dify_compare_published, settings.dify_compare_evaluated),
-        }
-        configured = workflow_config.get(workflow)
+        configured = workflow_config(workflow)
         if configured is None:
             raise DifyError("ai_workflow_unavailable")
         api_key, version, published, evaluated = configured
@@ -104,6 +127,33 @@ class DifyClient:
                     time.sleep(0.2)
                     continue
                 raise DifyError(exc.code if isinstance(exc, DifyError) else "ai_provider_error") from None
+
+    def ping(self, workflow):
+        """轻量连接测试：只请求 Dify /parameters，不发送任何用户数据。
+
+        配置不全时与 run 一样抛 ai_disabled/ai_workflow_unavailable；
+        网络、超时、非 2xx 或响应不是 JSON 统一抛 ai_connection_failed，
+        避免把 Dify 原始报错（可能含内部信息）透给前端。
+        """
+        workflow = resolve_workflow(workflow)
+        configured = workflow_config(workflow) if workflow else None
+        if configured is None:
+            raise DifyError("ai_workflow_unavailable")
+        api_key, version, published, evaluated = configured
+        if not self.base_url or not api_key or not version or not published or not evaluated:
+            raise DifyError("ai_disabled")
+        # 不传 inputs、不落库：连接测试只验证鉴权与地址可达，最小化外部数据面。
+        request = Request(f"{self.base_url}/parameters?user=career-studio", headers={"Authorization": f"Bearer {api_key}"}, method="GET")
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                if getattr(response, "status", 200) >= 400:
+                    raise DifyError("ai_connection_failed")
+                json.loads(response.read())
+        except DifyError:
+            raise
+        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
+            raise DifyError("ai_connection_failed") from None
+        return {"workflow": workflow}
 
 
 class MockDifyClient:

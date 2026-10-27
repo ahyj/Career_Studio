@@ -22,6 +22,7 @@ from app.models import (
     AISuggestion,
     Application,
     ApplicationEvent,
+    AuditEvent,
     Document,
     File,
     FileText,
@@ -110,6 +111,11 @@ def _safe_zip_name(filename: str, file_id: str) -> str:
     return f"files/{file_id}_{name}" if name else f"files/{file_id}"
 
 
+def _audit(db: Session, *, owner_id: str | None, subject_id: str | None, action: str, target_id: str | None = None, meta: dict | None = None) -> None:
+    """追加一条账号审计事件；只接收计数/格式摘要，调用方不得传正文或密钥。"""
+    db.add(AuditEvent(owner_id=owner_id, subject_id=subject_id, action=action, status="succeeded", target_id=target_id, meta=meta or {}))
+
+
 def export_account(db: Session, user: User) -> bytes:
     """生成 ZIP 字节流；JSON 里只有元数据，不含 storage_key/密码哈希等内部字段。"""
     owner = user.id
@@ -150,7 +156,11 @@ def export_account(db: Session, user: User) -> bytes:
                 continue
             if path.is_file():
                 archive.write(path, _safe_zip_name(row.filename, row.id))
-    return buffer.getvalue()
+    data = buffer.getvalue()
+    # 导出成功才写事件；只记录格式与条数，不记录任何导出内容。
+    _audit(db, owner_id=user.id, subject_id=user.id, action="account_export", target_id=user.id, meta={"format": "zip", "resumes": len(payload["resumes"]), "jobs": len(payload["jobs"]), "files": len(payload["files"])})
+    db.commit()
+    return data
 
 
 def _verify_password(user: User, password: str) -> None:
@@ -220,6 +230,10 @@ def delete_account(db: Session, user: User, password: str, confirm: str) -> None
         db.query(Workspace).filter_by(owner_id=owner).delete(synchronize_session=False)
         db.query(UserSession).filter_by(user_id=owner).delete(synchronize_session=False)
         db.query(User).filter_by(id=owner).delete(synchronize_session=False)
+        # 审计：先把该账号历史事件的 owner 关联置空（保留 subject_id），再追加注销事件。
+        # 事件与删除同一事务提交：失败整体回滚，不会留下“已记成功但没删掉”的假事件。
+        db.query(AuditEvent).filter_by(owner_id=owner).update({AuditEvent.owner_id: None}, synchronize_session=False)
+        _audit(db, owner_id=None, subject_id=owner, action="account_delete", target_id=owner, meta={"files": len(storage_keys)})
         _assert_cleared(db, owner)
         db.commit()
     except Exception:

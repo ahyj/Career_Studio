@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import db
 from app.api.auth_deps import current_owner, current_user
 from app.core.config import settings
+from app.integrations.dify import DifyError
 from app.models import AIRun, Application, Document, File, FileText, Resume, Task, Job, JobVersion, JobRequirement, Match, AISuggestion, AIRunStep, TemplateVersion, User, Notification
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut, TextUpdateIn
 from app.schemas.auth import ChangePasswordIn, DeleteAccountIn, LoginIn, RegisterIn, UserOut
 from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
-from app.schemas.ai import ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
+from app.schemas.ai import AITestIn, ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
 from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
 from app.schemas.compare_summary import CompareSummaryIn
@@ -36,7 +37,7 @@ from app.services.jd_extract import extract_requirements as extract_jd_requireme
 from app.services.render import render_preview
 from app.services.resume_extract import create_resume_draft_from_text
 from app.services.match_pdf import render_match_pdf
-from app.services.overview import meta as app_meta, overview as app_overview
+from app.services.overview import ai_settings as app_ai_settings, meta as app_meta, overview as app_overview, test_ai_connection
 router=APIRouter()
 def err(code, status=400): raise HTTPException(status_code=status,detail={"code":code,"message":code})
 
@@ -514,12 +515,12 @@ def compare_match_reports(ids: str = "", session: Session = Depends(db), owner: 
 def compare_summary_route(payload: CompareSummaryIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """FUT-04 可选 AI 摘要：只读对比文字，不改分数/报告；未配置时 fail-closed。"""
     try:
-        summary, workflow_version = summarize_comparison(session, owner, payload.ids)
+        summary, workflow_version, run_id = summarize_comparison(session, owner, payload.ids)
     except ValueError as exc:
         err(str(exc), 404 if str(exc) == "match_not_found" else 400)
     except Exception as exc:
         err(getattr(exc, "code", "ai_provider_error"))
-    return {**summary.model_dump(), "workflow_version": workflow_version}
+    return {**summary.model_dump(), "workflow_version": workflow_version, "run_id": run_id}
 
 @router.get("/matches/{mid}/export.md")
 def export_match_markdown(mid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -758,6 +759,23 @@ def overview(session: Session = Depends(db), owner: str = Depends(current_owner)
 def meta():
     """设置/关于页：Dify 配置是否就绪 + 隐私边界 + 版本；不下发密钥。"""
     return app_meta()
+
+@router.get("/settings/ai")
+def ai_settings():
+    """AI 只读设置：env-only，只报就绪度/workflow 映射，不返回 Key。"""
+    return app_ai_settings()
+
+@router.post("/settings/ai/test")
+def test_ai_workflow(payload: AITestIn, owner: str = Depends(current_owner)):
+    """连接测试：只请求 Dify /parameters，不发送简历/JD 等业务数据。
+
+    未配置 → 400 ai_disabled；workflow 未登记 → 400 ai_workflow_unavailable；
+    网络/超时/鉴权失败 → 502 ai_connection_failed。
+    """
+    try:
+        return test_ai_connection(payload.workflow)
+    except DifyError as exc:
+        err(exc.code, 502 if exc.code == "ai_connection_failed" else 400)
 
 # ===== V1.1 Batch C：回收站（FUT-06）与账号数据（FUT-07） =====
 

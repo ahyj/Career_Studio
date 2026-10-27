@@ -7,11 +7,21 @@ import { changePassword, currentUser, errorText } from '../auth'
 
 /** 设置/关于：只读展示 Dify 配置是否就绪、隐私边界与版本；密钥永不下发。 */
 type Channel = { configured: boolean; published: boolean; evaluated: boolean; version: string }
+type AiSettings = {
+  source: string
+  env_only: boolean
+  base_url_host: string
+  workflow_mapping: Record<string, string>
+  suggest: Channel
+  audit: Channel
+  compare: Channel
+  note: string
+}
 type Meta = {
   name: string
   version: string
   user_mode: string
-  ai: { provider: string; deployment: string; source?: string; env_only?: boolean; base_url_host?: string; workflow_mapping?: Record<string, string>; suggest: Channel; audit: Channel }
+  ai: { provider: string; deployment: string; source?: string; env_only?: boolean; base_url_host?: string; workflow_mapping?: Record<string, string>; suggest: Channel; audit: Channel; compare?: Channel }
   privacy: Record<string, string>
   stack: string[]
 }
@@ -19,6 +29,9 @@ type Meta = {
 const state = ref<'loading' | 'error' | 'success'>('loading')
 const error = ref('')
 const meta = ref<Meta>()
+const aiSettings = ref<AiSettings>()
+const testingWorkflow = ref('')
+const testState = reactive<Record<string, { status: 'ok' | 'error'; message: string }>>({})
 
 /** 修改密码折叠表单；成功后后端会撤销全部会话，因此这里直接回登录页。 */
 const router = useRouter()
@@ -153,10 +166,53 @@ async function load() {
     const response = await fetch('/api/meta')
     if (!response.ok) throw new Error('设置加载失败，请检查网络后重试')
     meta.value = await response.json()
+    // 只读 AI 设置单独取：compare 状态只在 /settings/ai；失败不阻断整页。
+    try {
+      const aiResponse = await fetch('/api/settings/ai')
+      if (aiResponse.ok) aiSettings.value = await aiResponse.json()
+    } catch {
+      // 设置是辅助信息，失败保留 /meta 的 suggest/audit 展示。
+    }
     state.value = 'success'
   } catch (cause) {
     state.value = 'error'
     error.value = cause instanceof Error ? cause.message : '设置加载失败'
+  }
+}
+
+const channels = computed(() => {
+  const ai = aiSettings.value
+  if (ai) {
+    return [
+      { key: 'suggest', name: '建议 workflow', data: ai.suggest },
+      { key: 'audit', name: '审计 workflow', data: ai.audit },
+      { key: 'compare', name: '对比摘要 workflow', data: ai.compare },
+    ]
+  }
+  return [
+    { key: 'suggest', name: '建议 workflow', data: meta.value?.ai.suggest },
+    { key: 'audit', name: '审计 workflow', data: meta.value?.ai.audit },
+    { key: 'compare', name: '对比摘要 workflow', data: meta.value?.ai.compare },
+  ].filter((item): item is { key: string; name: string; data: Channel } => Boolean(item.data))
+})
+
+/** 连接测试只请求 Dify /parameters，不发送简历/JD；失败在卡片内显示，不弹全局错误。 */
+async function testWorkflow(key: string) {
+  if (testingWorkflow.value) return
+  testingWorkflow.value = key
+  testState[key] = { status: 'error', message: '' }
+  try {
+    const response = await fetch('/api/settings/ai/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow: key }),
+    })
+    if (!response.ok) throw new Error(await errorBody(response, '连接测试失败'))
+    testState[key] = { status: 'ok', message: '连接正常' }
+  } catch (cause) {
+    testState[key] = { status: 'error', message: cause instanceof Error ? cause.message : '连接测试失败' }
+  } finally {
+    testingWorkflow.value = ''
   }
 }
 
@@ -198,12 +254,16 @@ onMounted(load)
           <div><dt>运行模式</dt><dd>{{ meta.user_mode }}</dd></div>
         </dl>
         <div class="channels">
-          <article v-for="channel in [{ key: 'suggest', name: '建议 workflow', data: meta.ai.suggest }, { key: 'audit', name: '审计 workflow', data: meta.ai.audit }]" :key="channel.key">
+          <article v-for="channel in channels" :key="channel.key">
             <div class="channel-head">
               <strong>{{ channel.name }}</strong>
               <el-tag :type="readiness(channel.data).type" effect="plain" size="small">{{ readiness(channel.data).label }}</el-tag>
             </div>
             <small>{{ channel.data.version || '未设置版本' }} · {{ channel.data.configured ? '密钥已配置' : '密钥未配置' }}</small>
+            <div class="channel-actions">
+              <el-button size="small" :loading="testingWorkflow === channel.key" :disabled="!channel.data.configured" @click="testWorkflow(channel.key)">测试连接</el-button>
+              <small v-if="testState[channel.key]?.message" :class="['test-result', testState[channel.key]?.status]">{{ testState[channel.key]?.message }}</small>
+            </div>
           </article>
         </div>
       </section>
@@ -297,6 +357,9 @@ dd { margin: 3px 0 0; color: #22302a; font-weight: 600; }
 .channels article { padding: 12px; border: 1px solid #e4eae5; border-radius: 8px; background: #fff; }
 .channel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
 .channels small { color: #7a8a80; font-size: 12px; }
+.channel-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.test-result.ok { color: #28664f; }
+.test-result.error { color: #8e302d; }
 .privacy { margin: 0; padding-left: 18px; display: grid; gap: 7px; color: #52645a; line-height: 1.55; }
 .muted { margin: 0; color: #7a8a80; font-size: 13px; }
 .pw-alert { margin-bottom: 14px; }

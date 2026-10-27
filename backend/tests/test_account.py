@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.main import app
-from app.models import File, Resume, User, UserSession
+from app.models import AuditEvent, File, Resume, User, UserSession
 from app.services.auth import PASSWORD_HASH
 
 client = TestClient(app)
@@ -107,3 +107,54 @@ def test_admin_account_can_be_deleted_and_register_works_after(monkeypatch):
 
     registered = client.post("/api/auth/register", json={"username": "afterdelete", "password": PASSWORD})
     assert registered.status_code == 200, registered.text
+
+
+def test_export_writes_audit_event_without_content(monkeypatch):
+    """场景：导出成功；预期追加 export 事件，只含摘要，不含正文/内部路径。"""
+    _auth(monkeypatch, "audit-export", "auditexport")
+    client.post("/api/resumes", json={"title": "审计导出简历"})
+    assert client.get("/api/account/export").status_code == 200
+
+    with SessionLocal() as session:
+        event = (
+            session.query(AuditEvent)
+            .filter_by(action="account_export", subject_id="audit-export")
+            .order_by(AuditEvent.created_at.desc())
+            .first()
+        )
+        assert event is not None
+        assert event.owner_id == "audit-export"
+        assert event.status == "succeeded"
+        assert event.meta["format"] == "zip"
+        assert event.meta["resumes"] == 1
+        dumped = json.dumps(event.meta, ensure_ascii=False)
+        assert "审计导出简历" not in dumped and "storage_key" not in dumped
+
+
+def test_delete_keeps_audit_events_after_account_gone(monkeypatch):
+    """场景：先导出再注销；预期两条事件都保留、owner 置空，仍可按 subject 查询。"""
+    _auth(monkeypatch, "audit-delete", "auditdelete")
+    client.post("/api/resumes", json={"title": "审计删除简历"})
+    assert client.get("/api/account/export").status_code == 200
+
+    response = client.request("DELETE", "/api/account", json={"password": PASSWORD, "confirm": "注销账号"})
+    assert response.status_code == 200, response.text
+
+    with SessionLocal() as session:
+        events = session.query(AuditEvent).filter_by(subject_id="audit-delete").all()
+        assert {event.action for event in events} == {"account_export", "account_delete"}
+        assert all(event.owner_id is None for event in events)
+        delete_event = next(event for event in events if event.action == "account_delete")
+        assert delete_event.status == "succeeded"
+        assert delete_event.target_id == "audit-delete"
+        assert "审计删除简历" not in json.dumps(delete_event.meta, ensure_ascii=False)
+        assert session.get(User, "audit-delete") is None
+
+
+def test_failed_delete_writes_no_success_event(monkeypatch):
+    """场景：注销校验失败；预期 400 且不产生任何成功审计事件。"""
+    _auth(monkeypatch, "audit-fail", "auditfail")
+    response = client.request("DELETE", "/api/account", json={"password": "wrongpass", "confirm": "注销账号"})
+    assert response.status_code == 400
+    with SessionLocal() as session:
+        assert session.query(AuditEvent).filter_by(subject_id="audit-fail").count() == 0

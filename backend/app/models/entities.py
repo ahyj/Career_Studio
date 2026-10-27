@@ -154,3 +154,23 @@ class ApplicationEvent(Base):
     """投递状态事件；追加式，不更新/删除历史。"""
     __tablename__ = "application_events"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); from_status: Mapped[str|None] = mapped_column(String(20), nullable=True); to_status: Mapped[str] = mapped_column(String(20)); note: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AuditEvent(Base):
+    """账号级审计事件（导出/注销）。
+
+    owner_id 可空：注销后账号已不存在，但审计事件必须保留；此时用 subject_id
+    记住“事件属于哪个账号”，owner_id 置空，避免外键指向已删除用户。
+    metadata 只存计数/格式等摘要，绝不存简历/JD 正文、密码或密钥。
+    """
+    __tablename__ = "audit_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # 事件主体：注销后仍能按 subject_id 追溯；与 owner_id 分开，便于账号删除后保留。
+    subject_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    target_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 属性名用 meta：SQLAlchemy 声明式的 metadata 是保留名，这里显式映射到 metadata 列。
+    meta: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

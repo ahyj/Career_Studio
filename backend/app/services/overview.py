@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from urllib.parse import urlsplit
 
 from app.core.config import settings
+from app.integrations.dify import DifyClient, DifyError, WORKFLOW_IDS, resolve_workflow, workflow_config
 from app.models import Application, Document, Job, JobVersion, Match, Resume, ResumeVersion
 
 
@@ -134,3 +135,52 @@ def meta() -> dict:
         },
         "stack": ["Vue 3", "Element Plus", "FastAPI", "PostgreSQL", "Dify", "Playwright"],
     }
+
+
+# 设置页只展示这三类 AI 工作流；jd_extract 已登记但暂无设置页状态需求。
+_SETTINGS_WORKFLOWS = ("suggest", "audit", "compare")
+
+
+def _workflow_status(workflow_id: str) -> dict:
+    """把 workflow 配置压成“是否就绪”，布尔之外只给版本号，不泄露 Key。"""
+    api_key, version, published, evaluated = workflow_config(workflow_id)
+    return {
+        "configured": bool(api_key),
+        "published": published,
+        "evaluated": evaluated,
+        "version": version or "",
+    }
+
+
+def ai_settings() -> dict:
+    """AI 只读设置：只报 env 配置就绪度与 workflow 映射，绝不下发 Key。
+
+    用户已确认 V1.1 只从环境变量读 Dify 配置，因此 source=env、env_only=True
+    是契约的一部分；本服务不提供写 Key/PATCH，前端据此禁用编辑入口。
+    """
+    return {
+        "provider": settings.ai_provider,
+        "deployment": settings.dify_deployment,
+        "source": "env",
+        "env_only": True,
+        "base_url_host": urlsplit(settings.dify_base_url).hostname or "",
+        "workflow_mapping": {name: WORKFLOW_IDS[name] for name in _SETTINGS_WORKFLOWS},
+        "suggest": _workflow_status(WORKFLOW_IDS["suggest"]),
+        "audit": _workflow_status(WORKFLOW_IDS["audit"]),
+        "compare": _workflow_status(WORKFLOW_IDS["compare"]),
+        "note": "AI 配置只从环境变量读取；本接口只读，不提供写 Key 或 PATCH。",
+    }
+
+
+def test_ai_connection(workflow: str, client=None) -> dict:
+    """轻量连接测试：校验 workflow 已登记且已配置后，请求 Dify /parameters。
+
+    client 仅供测试注入；生产固定 DifyClient。网络/超时/响应异常由
+    DifyClient.ping 转成固定错误码，绝不把 Dify 原始响应透给前端。
+    """
+    resolved = resolve_workflow(workflow)
+    if resolved is None:
+        raise DifyError("ai_workflow_unavailable")
+    connection = client or DifyClient()
+    connection.ping(resolved)
+    return {"workflow": resolved, "status": "ok"}
