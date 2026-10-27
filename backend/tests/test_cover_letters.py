@@ -70,6 +70,17 @@ def _sample_application() -> tuple[dict, dict, dict]:
     return resume, job, _application(resume["id"], job["id"])
 
 
+def test_export_cover_letter_markdown_includes_sources():
+    """场景：导出 draft；预期 Markdown 含标题/正文/段落来源，且不改状态。"""
+    _resume, _job, application = _sample_application()
+    created = client.post(f"/api/applications/{application['id']}/cover-letters").json()
+    response = client.get(f"/api/cover-letters/{created['id']}/export.md")
+    assert response.status_code == 200
+    text = response.content.decode("utf-8")
+    assert f"# {created['title']}" in text and "## 段落来源" in text
+    assert created["content"] in text
+
+
 def test_generate_cover_letter_cites_real_sources():
     """场景：confirmed 简历 + 岗位生成；预期 3–5 段且来源 ID 全部真实存在。"""
     resume, job, application = _sample_application()

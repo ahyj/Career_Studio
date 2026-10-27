@@ -824,6 +824,15 @@ def list_cover_letters_route(aid: str, session: Session = Depends(db), owner: st
     return [cover_letter_service.serialize_cover_letter(row) for row in rows]
 
 
+@router.get("/cover-letters/{lid}/export.md")
+def export_cover_letter(lid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """FUT-11：导出 Markdown；只读，不改变草稿状态。"""
+    row = cover_letter_service.get_cover_letter(session, owner, lid)
+    if row is None:
+        err("cover_letter_not_found", 404)
+    content = cover_letter_service.export_cover_letter_markdown(row)
+    return Response(content=content, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="cover-letter.md"'})
+
 @router.get("/cover-letters/{lid}", response_model=CoverLetterOut)
 def read_cover_letter(lid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """按 owner 读取单份求职信；不存在/越权 404。"""

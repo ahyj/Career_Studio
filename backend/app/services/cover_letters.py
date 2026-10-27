@@ -169,6 +169,16 @@ def serialize_cover_letter(row: CoverLetter) -> dict:
     }
 
 
+def export_cover_letter_markdown(row: CoverLetter) -> str:
+    """导出用户可读的 Markdown；附段落来源 ID，方便回溯但不下发 owner 等内部字段。"""
+    lines = [f"# {row.title}", "", row.content, "", "## 段落来源"]
+    for index, paragraph in enumerate(row.paragraphs or [], start=1):
+        item_ids = ", ".join(paragraph.get("source_item_ids") or []) or "无"
+        req_ids = ", ".join(paragraph.get("source_requirement_ids") or []) or "无"
+        lines.append(f"- 第 {index} 段：条目 {item_ids}；要求 {req_ids}")
+    return "\n".join(lines) + "\n"
+
+
 def generate_cover_letter(db: Session, owner: str, application_id: str) -> CoverLetter:
     """按投递固定引用的版本生成 draft 求职信。
 

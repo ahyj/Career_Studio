@@ -300,6 +300,24 @@ async function generateCoverLetter() {
   }
 }
 
+/** 导出当前草稿为 Markdown；先 fetch 再 download，401/404 才能显示成错误。 */
+async function exportCoverLetter() {
+  if (!coverLetter.value) return
+  try {
+    const response = await fetch(`/api/cover-letters/${coverLetter.value.id}/export.md`)
+    if (!response.ok) throw new Error(await message(response, '导出求职信失败'))
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'cover-letter.md'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch (cause) {
+    coverError.value = cause instanceof Error ? cause.message : '导出求职信失败'
+  }
+}
+
 /** 保存只 PATCH 改动字段；404/400 由后端 detail 透出，内联显示。 */
 async function saveCoverLetter() {
   const letter = coverLetter.value
@@ -636,6 +654,7 @@ onMounted(() => {
       </template>
       <template #footer>
         <el-button @click="coverVisible = false">关闭</el-button>
+        <el-button v-if="coverLetter" @click="exportCoverLetter">导出 Markdown</el-button>
         <el-button v-if="coverLetter && canEditCoverLetter(coverLetter.status)" type="primary" :loading="coverSaving" @click="saveCoverLetter">保存</el-button>
       </template>
     </el-drawer>
