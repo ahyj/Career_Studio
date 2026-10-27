@@ -23,9 +23,11 @@ from app.schemas.interview_prep import InterviewPrepOut, InterviewPrepUpdateIn
 from app.schemas.compare_summary import CompareSummaryIn
 from app.schemas.profile_completion import ProfileDraftIn
 from app.schemas.batch import BatchJobsIn, BatchMatchIn
+from app.schemas.admin import UserStatusIn
 from app.schemas.version import VersionCreateIn
 from app.services import auth as auth_service
 from app.services import account as account_service
+from app.services import admin as admin_service
 from app.services import notifications as notification_service
 from app.services import recycle as recycle_service
 from app.services.storage import storage_path
@@ -956,6 +958,44 @@ def test_ai_workflow(payload: AITestIn, owner: str = Depends(current_owner)):
         return test_ai_connection(payload.workflow)
     except DifyError as exc:
         err(exc.code, 502 if exc.code == "ai_connection_failed" else 400)
+
+def _require_admin(user: User = Depends(current_user)) -> User:
+    """管理员接口统一守卫；普通用户不暴露“是否知道用户存在”的细节。"""
+    if user.role != "admin":
+        err("admin_required", 403)
+    return user
+
+
+@router.get("/admin/users")
+def admin_users(user: User = Depends(_require_admin), session: Session = Depends(db)):
+    """只返回账号元数据，绝不下发密码哈希。"""
+    return admin_service.list_users(session)
+
+
+@router.patch("/admin/users/{uid}/status")
+def admin_user_status(uid: str, payload: UserStatusIn, user: User = Depends(_require_admin), session: Session = Depends(db)):
+    try:
+        return admin_service.set_user_disabled(session, user, uid, payload.disabled)
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) == "user_not_found" else 400)
+
+
+@router.post("/admin/users/{uid}/reset-password")
+def admin_reset_password(uid: str, user: User = Depends(_require_admin), session: Session = Depends(db)):
+    try:
+        return admin_service.reset_password(session, user, uid)
+    except ValueError as exc:
+        err(str(exc), 404 if str(exc) == "user_not_found" else 400)
+
+
+@router.get("/admin/audit-events")
+def admin_audit_events(limit: int = 100, user: User = Depends(_require_admin), session: Session = Depends(db)):
+    return admin_service.list_audit_events(session, limit)
+
+
+@router.get("/admin/backups")
+def admin_backups(user: User = Depends(_require_admin)):
+    return admin_service.backups_status()
 
 # ===== V1.1 Batch C：回收站（FUT-06）与账号数据（FUT-07） =====
 

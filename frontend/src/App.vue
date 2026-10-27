@@ -63,6 +63,7 @@ async function signOut() {
         </RouterLink>
         <RouterLink to="/recycle">回收站</RouterLink>
         <RouterLink to="/settings">设置</RouterLink>
+        <RouterLink v-if="currentUser?.role === 'admin'" to="/admin">管理员</RouterLink>
       </nav>
       <div v-if="currentUser" class="account">
         <p class="account-name">{{ currentUser.username }}</p>

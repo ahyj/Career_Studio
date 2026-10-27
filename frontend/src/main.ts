@@ -20,6 +20,7 @@ const routes = [
   { path: '/notifications', component: () => import('./pages/Notifications.vue') },
   { path: '/recycle', component: () => import('./pages/Recycle.vue') },
   { path: '/settings', component: () => import('./pages/Settings.vue') },
+  { path: '/admin', component: () => import('./pages/Admin.vue') },
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })
