@@ -42,6 +42,21 @@ def run_once(client=None):
                     # 文档也停在 rendering；具体错误码保留可读原因，便于用户重试。
                     task.status = "failed"
                     task.error_code = str(error) if isinstance(error, ValueError) else "document_render_failed"
+        elif task.kind == "account_export":
+            # 账号导出是长任务：生成 ZIP 后放独立 exports 目录，前端凭 task id 下载。
+            from app.models import User
+            from app.services.account import export_account_to_task
+            user = session.get(User, task.owner_id)
+            if user is None:
+                task.status = "failed"; task.error_code = "account_not_found"
+            else:
+                try:
+                    export_account_to_task(session, task)
+                    task.result = {"filename": "career-studio-export.zip"}
+                    task.status = "succeeded"
+                except Exception as error:
+                    task.status = "failed"
+                    task.error_code = str(error) if isinstance(error, ValueError) else "account_export_failed"
         elif task.kind == "ocr":
             from app.models import File, FileText
             from app.services.ocr import ocr_file

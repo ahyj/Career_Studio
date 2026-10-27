@@ -816,6 +816,33 @@ def export_account(session: Session = Depends(db), owner: str = Depends(current_
         headers={"Content-Disposition": 'attachment; filename="career-studio-export.zip"'},
     )
 
+@router.post("/account/export-jobs")
+def create_export_job(session: Session = Depends(db), user: User = Depends(current_user)):
+    """异步导出：只创建任务，ZIP 由 Worker 生成；避免大账号阻塞请求线程。"""
+    task = Task(owner_id=user.id, kind="account_export", payload={})
+    session.add(task); session.commit(); session.refresh(task)
+    return {"id": task.id, "kind": task.kind, "status": task.status}
+
+
+@router.get("/account/export-jobs/{tid}")
+def read_export_job(tid: str, session: Session = Depends(db), user: User = Depends(current_user)):
+    task = session.query(Task).filter_by(id=tid, owner_id=user.id, kind="account_export").first()
+    if task is None:
+        err("export_job_not_found", 404)
+    return {"id": task.id, "status": task.status, "error_code": task.error_code}
+
+
+@router.get("/account/export-jobs/{tid}/download")
+def download_export_job(tid: str, session: Session = Depends(db), user: User = Depends(current_user)):
+    task = session.query(Task).filter_by(id=tid, owner_id=user.id, kind="account_export").first()
+    if task is None or task.status != "succeeded":
+        err("export_job_not_ready", 404)
+    path = settings.storage_dir / "exports" / f"{task.id}.zip"
+    if not path.is_file():
+        err("export_file_missing", 404)
+    return FileResponse(path, media_type="application/zip", filename="career-studio-export.zip")
+
+
 @router.delete("/account")
 def delete_account(payload: DeleteAccountIn, response: Response, session: Session = Depends(db), user: User = Depends(current_user)):
     """注销账号：校验密码与确认文字，删除全部业务数据/文件/会话/用户；失败整体回滚。"""

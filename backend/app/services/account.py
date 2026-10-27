@@ -11,6 +11,7 @@ import io
 import json
 import zipfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -40,6 +41,7 @@ from app.models import (
     UserSession,
     Workspace,
 )
+from app.core.config import settings
 from app.services.applications import serialize_application
 from app.services.auth import PASSWORD_HASH
 from app.services.matching import serialize_match
@@ -161,6 +163,19 @@ def export_account(db: Session, user: User) -> bytes:
     _audit(db, owner_id=user.id, subject_id=user.id, action="account_export", target_id=user.id, meta={"format": "zip", "resumes": len(payload["resumes"]), "jobs": len(payload["jobs"]), "files": len(payload["files"])})
     db.commit()
     return data
+
+
+def export_account_to_task(db: Session, task: Task) -> Path:
+    """Worker 入口：生成导出 ZIP 到独立目录，返回路径；不把 ZIP 内容塞进任务结果。"""
+    user = db.get(User, task.owner_id)
+    if user is None:
+        raise ValueError("account_not_found")
+    data = export_account(db, user)
+    export_dir = settings.storage_dir / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    target = export_dir / f"{task.id}.zip"
+    target.write_bytes(data)
+    return target
 
 
 def _verify_password(user: User, password: str) -> None:
