@@ -34,6 +34,7 @@ from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queu
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
 from app.services.application_stats import application_stats
+from app.services.application_export import export_rows as application_export_rows, to_csv as applications_to_csv, to_xlsx as applications_to_xlsx
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
 from app.services.render import render_preview
 from app.services.resume_extract import create_resume_draft_from_text
@@ -717,6 +718,22 @@ def create_application_route(payload: ApplicationCreateIn, session: Session = De
 def list_applications_route(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """按创建时间倒序列出投递记录（含事件历史）。"""
     return [serialize_application(application) for application in list_applications(session, owner)]
+
+@router.post("/applications/export")
+def export_applications(format: str = "csv", session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """V1.5 FUT-10：导出当前账号投递元数据；不写文件、不返回备注/正文。"""
+    rows = application_export_rows(session, owner)
+    if format == "xlsx":
+        content = applications_to_xlsx(rows)
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        suffix = "xlsx"
+    elif format == "csv":
+        content = applications_to_csv(rows)
+        media = "text/csv; charset=utf-8"
+        suffix = "csv"
+    else:
+        err("invalid_export_format", 400)
+    return Response(content=content, media_type=media, headers={"Content-Disposition": f'attachment; filename="applications.{suffix}"'})
 
 @router.get("/applications/stats")
 def application_stats_route(session: Session = Depends(db), owner: str = Depends(current_owner)):

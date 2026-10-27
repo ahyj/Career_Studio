@@ -29,6 +29,8 @@ type Stats = {
   current_counts: Record<string, number>
   reached_counts: Record<string, number>
   channels: Array<{ channel: string; total: number; in_progress: number; offer: number; rejected: number }>
+  job_versions: Array<{ job_version_id: string; job: string; version: string; total: number; in_progress: number; offer: number; rejected: number }>
+  resume_versions: Array<{ resume_version_id: string; title: string; version: string; total: number; in_progress: number; offer: number; rejected: number }>
   stage_durations: Array<{ stage: string; average_days: number; samples: number }>
   note: string
 }
@@ -64,6 +66,7 @@ const expandedId = ref('')
 const statusEdits = ref<Record<string, { status: string; note: string }>>({})
 const stats = ref<Stats>()
 const statsError = ref('')
+const exporting = ref('')
 
 const jobVersions = computed(() =>
   jobs.value.flatMap((job) => job.versions.filter((version) => version.status === 'confirmed').map((version) => ({ ...version, jobTitle: job.title }))),
@@ -185,6 +188,27 @@ function resetResumeFilter() {
 }
 
 /** V1.5 FUT-10：独立只读统计；失败只影响统计卡片，不挡住投递列表。 */
+/** V1.5 FUT-10：服务端生成 CSV/XLSX；fetch 拿 Blob 才能把 401/500 变成可读错误。 */
+async function exportApplications(format: 'csv' | 'xlsx') {
+  if (exporting.value) return
+  exporting.value = format
+  try {
+    const response = await fetch(`/api/applications/export?format=${format}`, { method: 'POST' })
+    if (!response.ok) throw new Error(await message(response, '导出失败'))
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `applications.${format}`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch (cause) {
+    statsError.value = cause instanceof Error ? cause.message : '导出失败'
+  } finally {
+    exporting.value = ''
+  }
+}
+
 async function loadStats() {
   try {
     const response = await fetch('/api/applications/stats')
@@ -225,7 +249,11 @@ onMounted(() => {
             <p class="kicker">V1.5 · 投递分析</p>
             <h2>漏斗、渠道与阶段耗时</h2>
           </div>
-          <el-tag effect="plain" round>样本 {{ stats.sample_size }} 条</el-tag>
+          <div class="stats-actions">
+            <el-tag effect="plain" round>样本 {{ stats.sample_size }} 条</el-tag>
+            <el-button size="small" :loading="exporting === 'csv'" @click="exportApplications('csv')">导出 CSV</el-button>
+            <el-button size="small" :loading="exporting === 'xlsx'" @click="exportApplications('xlsx')">导出 XLSX</el-button>
+          </div>
         </div>
         <el-alert v-if="stats.small_sample" type="warning" :closable="false" show-icon title="样本少于 5 条，以下比例只作记录，不解读为趋势。" class="stats-alert" />
         <div class="funnel">
@@ -251,6 +279,26 @@ onMounted(() => {
             <ul v-else class="stats-list">
               <li v-for="row in stats.stage_durations" :key="row.stage">
                 <span>{{ row.stage.replace('->', ' → ') }}</span><small>{{ row.average_days }} 天 · {{ row.samples }} 条</small>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="stats-grid">
+          <div class="stats-block">
+            <h3>按岗位版本</h3>
+            <el-empty v-if="!stats.job_versions.length" description="暂无岗位版本数据" :image-size="48" />
+            <ul v-else class="stats-list">
+              <li v-for="row in stats.job_versions.slice(0, 5)" :key="row.job_version_id">
+                <span>{{ row.job }} · {{ row.version }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
+              </li>
+            </ul>
+          </div>
+          <div class="stats-block">
+            <h3>按简历版本</h3>
+            <el-empty v-if="!stats.resume_versions.length" description="暂无简历版本数据" :image-size="48" />
+            <ul v-else class="stats-list">
+              <li v-for="row in stats.resume_versions.slice(0, 5)" :key="row.resume_version_id">
+                <span>{{ row.title }} · {{ row.version }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
               </li>
             </ul>
           </div>
@@ -341,6 +389,7 @@ onMounted(() => {
 .applications { max-width: 1180px; }
 .stats-panel { margin-bottom: 18px; padding: 18px; border: 1px solid #dfe8e1; border-radius: 12px; background: #fff; }
 .stats-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.stats-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .stats-head h2 { margin: 2px 0 0; font-size: 18px; color: #1f2d26; }
 .stats-alert { margin: 12px 0; }
 .funnel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }

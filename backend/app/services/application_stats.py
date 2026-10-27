@@ -10,7 +10,7 @@ from statistics import mean
 
 from sqlalchemy.orm import Session
 
-from app.models import Application, Job
+from app.models import Application, Job, JobVersion, ResumeVersion
 
 # 与 applications.STATUS_ORDER 一致；rejected/withdrawn 是终态，不进入正向漏斗。
 FUNNEL = ("pending", "applied", "screening", "assessment", "interview", "offer")
@@ -38,6 +38,8 @@ def application_stats(db: Session, owner: str) -> dict:
     reached = {status: 0 for status in FUNNEL}
     channels: dict[str, dict] = {}
     jobs: dict[str, dict] = {}
+    job_versions: dict[str, dict] = {}
+    resume_versions: dict[str, dict] = {}
     stage_durations: dict[str, list[float]] = {f"{a}->{b}": [] for a, b in zip(FUNNEL, FUNNEL[1:])}
     for application in rows:
         current[application.status] = current.get(application.status, 0) + 1
@@ -54,6 +56,24 @@ def application_stats(db: Session, owner: str) -> dict:
         job_bucket["total"] += 1
         job_bucket["offer"] += int(application.status == "offer")
         job_bucket["rejected"] += int(application.status == "rejected")
+
+        jv = db.query(JobVersion).filter_by(id=application.job_version_id, owner_id=owner).first()
+        jv_key = application.job_version_id
+        jv_bucket = job_versions.setdefault(jv_key, {"job_version_id": jv_key, "job": title, "version": f"v{jv.number}" if jv else "", "total": 0, "in_progress": 0, "offer": 0, "rejected": 0})
+        jv_bucket["total"] += 1
+        jv_bucket["offer"] += int(application.status == "offer")
+        jv_bucket["rejected"] += int(application.status == "rejected")
+        if application.status not in TERMINAL:
+            jv_bucket["in_progress"] += 1
+
+        rv = db.query(ResumeVersion).filter_by(id=application.resume_version_id, owner_id=owner).first()
+        rv_key = application.resume_version_id
+        rv_bucket = resume_versions.setdefault(rv_key, {"resume_version_id": rv_key, "title": rv.title if rv else "", "version": f"v{rv.number}" if rv else "", "total": 0, "in_progress": 0, "offer": 0, "rejected": 0})
+        rv_bucket["total"] += 1
+        rv_bucket["offer"] += int(application.status == "offer")
+        rv_bucket["rejected"] += int(application.status == "rejected")
+        if application.status not in TERMINAL:
+            rv_bucket["in_progress"] += 1
 
         events = sorted(application.events, key=lambda event: event.created_at)
         seen = set()
@@ -78,6 +98,8 @@ def application_stats(db: Session, owner: str) -> dict:
         "reached_counts": reached,
         "channels": sorted(channels.values(), key=lambda item: (-item["total"], item["channel"])),
         "jobs": sorted(jobs.values(), key=lambda item: (-item["total"], item["job"])),
+        "job_versions": sorted(job_versions.values(), key=lambda item: (-item["total"], item["job"], item["version"])),
+        "resume_versions": sorted(resume_versions.values(), key=lambda item: (-item["total"], item["title"], item["version"])),
         "stage_durations": [
             {"stage": key, "average_days": round(mean(values), 2), "samples": len(values)}
             for key, values in stage_durations.items() if values
