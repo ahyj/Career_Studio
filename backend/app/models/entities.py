@@ -69,7 +69,7 @@ class Resume(Base):
 class ResumeVersion(Base):
     __tablename__ = "resume_versions"
     __table_args__ = (UniqueConstraint("resume_id", "number"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); resume_id: Mapped[str] = mapped_column(ForeignKey("resumes.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); number: Mapped[int] = mapped_column(Integer); status: Mapped[str] = mapped_column(String(20), default="draft"); kind: Mapped[str] = mapped_column(String(20), default="master"); title: Mapped[str] = mapped_column(String(200)); revision: Mapped[int] = mapped_column(Integer, default=1); confirmed_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); restored_from_id: Mapped[str|None] = mapped_column(ForeignKey("resume_versions.id"), nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); resume_id: Mapped[str] = mapped_column(ForeignKey("resumes.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); number: Mapped[int] = mapped_column(Integer); status: Mapped[str] = mapped_column(String(20), default="draft"); kind: Mapped[str] = mapped_column(String(20), default="master"); title: Mapped[str] = mapped_column(String(200)); revision: Mapped[int] = mapped_column(Integer, default=1); confirmed_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); restored_from_id: Mapped[str|None] = mapped_column(ForeignKey("resume_versions.id"), nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); updated_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True)
     resume: Mapped[Resume] = relationship(foreign_keys=[resume_id], back_populates="versions")
     items: Mapped[list["ResumeItem"]] = relationship(cascade="all, delete-orphan", order_by="ResumeItem.position")
 class ResumeItem(Base):
@@ -80,6 +80,8 @@ class Job(Base):
     __tablename__ = "jobs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     owner_id: Mapped[str] = mapped_column(String(64), index=True); title: Mapped[str] = mapped_column(String(200)); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # 公司名：岗位级可选信息，旧数据为 NULL；只用于展示，不参与匹配。
+    company: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # 软删除时间；非空表示在回收站，7 天后由 Worker 彻底清理。
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     versions: Mapped[list["JobVersion"]] = relationship(cascade="all, delete-orphan", back_populates="job")
@@ -88,6 +90,8 @@ class JobVersion(Base):
     __tablename__ = "job_versions"
     __table_args__ = (UniqueConstraint("job_id", "number"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True); owner_id: Mapped[str] = mapped_column(String(64), index=True); number: Mapped[int] = mapped_column(Integer); status: Mapped[str] = mapped_column(String(20), default="draft"); title: Mapped[str] = mapped_column(String(200)); jd_text: Mapped[str] = mapped_column(Text, default=""); confirmed_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # JD 截图 data URL：版本级可选信息，只接受 image/jpeg|png|webp；旧数据为 NULL。
+    jd_image: Mapped[str | None] = mapped_column(Text, nullable=True)
     job: Mapped[Job] = relationship(back_populates="versions"); requirements: Mapped[list["JobRequirement"]] = relationship(cascade="all, delete-orphan", order_by="JobRequirement.position")
 
 class JobRequirement(Base):

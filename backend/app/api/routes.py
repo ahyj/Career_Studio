@@ -1,6 +1,6 @@
 import hashlib
-from html import escape
 from pathlib import Path
+from urllib.parse import quote, unquote
 from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -13,7 +13,7 @@ from app.models import AIRun, Application, Document, File, FileText, Resume, Tas
 from app.models.entities import now
 from app.schemas.file import FileOut, TextOut, TextUpdateIn
 from app.schemas.auth import ChangePasswordIn, DeleteAccountIn, LoginIn, RegisterIn, UserOut
-from app.schemas.resume import ItemsUpdateIn, ResumeCreate, ResumeOut, VersionOut
+from app.schemas.resume import ItemsUpdateIn, PreviewRenderIn, ResumeCreate, ResumeOut, ResumeRename, VersionOut
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import AITestIn, ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
@@ -36,7 +36,7 @@ from app.services.compare_summary import summarize_comparison
 from app.services.batch import create_jobs_batch, match_batch
 from app.services.job_versions import active_job_version, create_version as create_job_version, diff_versions, list_versions
 from app.services.resumes import *
-from app.services.matching import create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
+from app.services.matching import clean_company, clean_jd_image, create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 from app.services.documents import create_document, get_document, list_published_templates
 from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
@@ -46,7 +46,8 @@ from app.services import profile_completion as profile_completion_service
 from app.services.application_stats import application_stats
 from app.services.application_export import export_rows as application_export_rows, to_csv as applications_to_csv, to_xlsx as applications_to_xlsx
 from app.services.jd_extract import extract_requirements as extract_jd_requirements
-from app.services.render import render_preview
+from app.services.render import render_html, render_preview
+from app.services.resume_docx import build_resume_docx
 from app.services.resume_extract import create_resume_draft_from_text
 from app.services.match_pdf import render_match_pdf
 from app.services.overview import ai_settings as app_ai_settings, meta as app_meta, overview as app_overview, test_ai_connection
@@ -162,7 +163,7 @@ def validate_upload(suffix: str, data: bytes) -> None:
 
 @router.post("/files", response_model=FileOut)
 def upload(request: Request, data: bytes = Body(...), session: Session=Depends(db), owner: str = Depends(current_owner)):
-    raw_name=request.headers.get("x-filename", "upload.md")
+    raw_name=unquote(request.headers.get("x-filename", "upload.md"))
     # 后缀先用原始 basename 校验，再清洗/截断，避免超长非法后缀被截成合法后缀。
     raw_base=raw_name.replace("\\","/").rsplit("/",1)[-1]
     suffix=Path(raw_base).suffix.lower()
@@ -261,11 +262,12 @@ def update_file_text(fid: str, payload: TextUpdateIn, session: Session = Depends
     return row
 
 @router.post("/files/{fid}/resume-draft")
-def resume_draft(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
-    """OCR 校正文本 → 结构化简历草稿：只新建 draft，不自动确认、不改已有简历。
+def resume_draft(fid: str, title: str | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """OCR 校正文本 / 原文件文本 → 结构化简历草稿：只新建 draft，不自动确认、不改已有简历。
 
     优先读最新 kind=ocr 的文本（校正后的结果），没有 OCR 记录时退回最新文本；
     文本为空或解析不出任何条目都返回 400，且不创建半成品简历。
+    title 可选：从简历页上传 PDF 时用文件名作为简历名，避免被解析出的姓名改写。
     """
     file_row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
     if file_row is None: err("file_not_found", 404)
@@ -280,6 +282,12 @@ def resume_draft(fid: str, session: Session = Depends(db), owner: str = Depends(
             session, owner, row.text, Path(file_row.filename).stem
         )
     except ValueError as exc: err(str(exc))
+    if title is not None and title.strip():
+        # 文件名是用户明确的命名意图：覆盖“解析姓名（OCR 草稿）”，并同步版本标题。
+        clean_title = title.strip()[:200]
+        resume.title = clean_title
+        version.title = clean_title
+        session.commit()
     return {
         "resume_id": resume.id,
         "version_id": version.id,
@@ -349,27 +357,110 @@ def delete_resume(rid: str, session: Session = Depends(db), owner: str = Depends
     except ValueError as exc:
         err(str(exc), 404)
 
+@router.post("/resumes/{rid}/copy", response_model=ResumeOut)
+def copy_resume_route(rid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """复制简历：只复制最新版本为一份新草稿，供列表「复制」入口使用。"""
+    try:
+        return copy_resume(session, owner, rid)
+    except ValueError as exc:
+        err(str(exc), 404)
+
+@router.patch("/resumes/{rid}", response_model=ResumeOut)
+def rename_resume_route(rid: str, payload: ResumeRename, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """重命名简历：只改显示名，不触碰版本正文/状态。"""
+    try:
+        return rename_resume(session, owner, rid, payload.title)
+    except ValueError as exc:
+        err(str(exc), 400)
+
 @router.get("/resumes", response_model=list[ResumeOut])
 def read_resumes(session: Session = Depends(db), owner: str = Depends(current_owner)):
     """列出当前所有者的简历，供岗位匹配选择版本。"""
     return list_resumes(session, owner)
-@router.get("/resume-versions/{vid}/preview", response_class=HTMLResponse)
-def preview(vid:str, session:Session=Depends(db), owner: str = Depends(current_owner)):
-    """渲染简历版本的 HTML 预览。
 
-    为什么在服务端统一转义：预览端点可被浏览器直接打开（不经过前端），
-    不能依赖 iframe sandbox 兜底；标题或条目正文里一旦带 <script>，
-    就会在本端点自身的安全上下文里执行。
-    quote=True 连单双引号一起转义：条目 data 是 JSON，序列化后可能出现在
-    属性上下文，只转 < > 不足以阻断引号闭合。
-    Step 5 会把这里替换成统一模板渲染（Jinja2 + PDF），届时转义由模板负责，
-    本函数里的 html.escape 只是止血，不是最终渲染器。
+
+def _preview_options(font_size: float | None, font_family: str | None, line_height: float | None, margin_mm: int | None) -> dict:
+    """把 query 参数收敛成渲染 options：只透传显式给出的值，缺省交给渲染器兜底。"""
+    options = {}
+    if font_size is not None:
+        options["font_size"] = font_size
+    if font_family:
+        options["font_family"] = font_family
+    if line_height is not None:
+        options["line_height"] = line_height
+    if margin_mm is not None:
+        options["margin_mm"] = margin_mm
+    return options
+
+
+def _resolve_template_version(session: Session, template_version_id: str | None, allow_unpublished: bool = False) -> TemplateVersion:
+    """按 ID 取模板版本；缺省用第一条已发布模板，错误码沿用文档链路约定。
+
+    allow_unpublished 只给已存在的简历预览/导出用：2026-11-03 模板墙换成参考项目 9 套后，
+    旧简历 layout 里引用的旧模板版本会被标记为不再发布；历史简历仍要能打开预览、导出历史
+    文档，所以显式引用 ID 时放宽发布检查，但新建文档/新选模板仍只能选已发布版本。
     """
-    try: v=active_resume_version(session,owner,vid)
-    except ValueError as exc: err_version(exc)
-    # data 是 JSON dict，先用 str() 变成可读文本再转义；可见条目过滤行为保持不变。
-    items="".join(f"<section><h3>{escape(i.item_type,quote=True)}</h3><pre>{escape(str(i.data),quote=True)}</pre></section>" for i in v.items if i.visible)
-    return f"<!doctype html><html><body><main><h1>{escape(v.title,quote=True)}</h1>{items}</main></body></html>"
+    if not template_version_id:
+        published = list_published_templates(session)
+        if not published:
+            err("template_not_found")
+        return session.get(TemplateVersion, published[0]["version_id"])
+    template_version = session.get(TemplateVersion, template_version_id)
+    if template_version is None:
+        err("template_not_found")
+    if not template_version.published and not allow_unpublished:
+        err("template_not_published")
+    return template_version
+
+
+@router.get("/resume-versions/{vid}/preview", response_class=HTMLResponse)
+def preview(
+    vid: str,
+    template_version_id: str | None = None,
+    font_size: float | None = None,
+    font_family: str | None = None,
+    line_height: float | None = None,
+    margin_mm: int | None = None,
+    session: Session = Depends(db),
+    owner: str = Depends(current_owner),
+):
+    """返回模板渲染的 HTML 预览（前端 iframe 直接加载）。
+
+    为什么允许 draft：编辑器需要边改边看；预览是只读投影，不改变草稿状态，
+    也不落库。PDF/DOCX 仍只接受 confirmed，导出闸门在各自端点里。
+    为什么转义由模板负责：预览端点可被浏览器直接打开（不经过 iframe sandbox），
+    不能假设外层有兜底；Jinja 自动转义保证简历正文里的 <script> 只作为文本出现。
+    """
+    try:
+        version = active_resume_version(session, owner, vid)
+    except ValueError as exc:
+        err_version(exc)
+    template_version = _resolve_template_version(session, template_version_id, allow_unpublished=True)
+    options = _preview_options(font_size, font_family, line_height, margin_mm)
+    try:
+        html = render_html(version, template_version, options, allow_draft=True)
+    except ValueError as exc:
+        err(str(exc))
+    return HTMLResponse(html)
+@router.post("/resume-versions/{vid}/preview-html", response_class=HTMLResponse)
+def preview_html(vid: str, payload: PreviewRenderIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """用请求体里的未保存条目渲染实时预览（不写库、不涨 revision）。
+
+    为什么用请求体条目而不是先保存：编辑器 120ms 防抖预览发生在保存之前，
+    先 PUT 再渲染会让每次输入都落库、revision 递增，还可能把半成品写进版本历史；
+    这里 items 只作为本次投影输入，与已保存预览共用 render_html/project_resume 管线。
+    draft/confirmed 都可渲染：预览只读；PDF/DOCX 的确认闸门不受影响。
+    """
+    try:
+        version = active_resume_version(session, owner, vid)
+    except ValueError as exc:
+        err_version(exc)
+    template_version = _resolve_template_version(session, payload.template_version_id, allow_unpublished=True)
+    try:
+        html = render_html(version, template_version, payload.options, allow_draft=True, items=payload.items)
+    except ValueError as exc:
+        err(str(exc))
+    return HTMLResponse(html)
 @router.get("/resume-versions/{vid}/diff/{other_id}")
 def resume_version_diff(vid: str, other_id: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """FUT-04：两个简历版本的条目级 diff（只读）。"""
@@ -401,10 +492,10 @@ def restore_route(vid:str,session:Session=Depends(db), owner: str = Depends(curr
 @router.post("/jobs")
 def create_job(payload: JobCreate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """创建岗位及其第一版可编辑 JD。"""
-    job = Job(owner_id=owner, title=payload.title)
-    version = JobVersion(owner_id=owner, number=1, title=payload.title, jd_text=payload.jd_text)
+    job = Job(owner_id=owner, title=payload.title, company=clean_company(payload.company))
+    version = JobVersion(owner_id=owner, number=1, title=payload.title, jd_text=payload.jd_text, jd_image=clean_jd_image(payload.jd_image))
     job.versions = [version]; session.add(job); session.commit(); session.refresh(job)
-    return {"id": job.id, "title": job.title, "versions": [{"id": version.id, "number": version.number, "status": version.status, "title": version.title, "jd_text": version.jd_text, "requirements": []}]}
+    return {"id": job.id, "title": job.title, "company": job.company or "", "versions": [{"id": version.id, "number": version.number, "status": version.status, "title": version.title, "jd_text": version.jd_text, "jd_image": version.jd_image or "", "requirements": []}]}
 
 @router.post("/jobs/batch")
 def batch_jobs(payload: BatchJobsIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -420,12 +511,15 @@ def read_jobs(session: Session = Depends(db), owner: str = Depends(current_owner
     return [{
         "id": job.id,
         "title": job.title,
+        # NULL = 旧数据/未填写，序列化成空串，前端不必区分 null。
+        "company": job.company or "",
         "versions": [{
             "id": version.id,
             "number": version.number,
             "status": version.status,
             "title": version.title,
             "jd_text": version.jd_text,
+            "jd_image": version.jd_image or "",
             "requirements": [{
                 "id": requirement.id,
                 "category": requirement.category,
@@ -467,10 +561,11 @@ def create_job_version_route(job_id: str, payload: VersionCreateIn, session: Ses
 def update_job(vid: str, payload: JobVersionUpdate, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """更新草稿岗位的标题和原始 JD，确认版本拒绝修改。"""
     try:
-        version = update_job_version(session, owner, vid, payload.title, payload.jd_text)
+        version = update_job_version(session, owner, vid, payload.title, payload.jd_text, payload.company, payload.jd_image)
     except ValueError as exc:
         err_version(exc)
-    return {"id": version.id, "title": version.title, "jd_text": version.jd_text, "status": version.status}
+    return {"id": version.id, "title": version.title, "jd_text": version.jd_text, "status": version.status,
+            "company": version.job.company or "", "jd_image": version.jd_image or ""}
 
 @router.put("/job-versions/{vid}/requirements")
 def set_requirements(vid: str, payload: JobRequirementsIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
@@ -754,6 +849,34 @@ def preview_pdf(vid: str, template_version_id: str | None = None, font_size: flo
         media_type="application/pdf",
         headers={"Content-Disposition": "inline; filename=\"preview.pdf\"", "X-Page-Count": str(pages)},
     )
+
+# 文档导出 MIME 固定：DOCX 是 ZIP 容器，客户端靠这个 type 触发“用 Word 打开”。
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+@router.get("/resume-versions/{vid}/docx")
+def download_resume_docx(vid: str, template_version_id: str | None = None, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """导出通用单栏 DOCX；只接受 confirmed + 归属版本。
+
+    template_version_id 只做存在性/发布校验：DOCX 是通用单栏，不复刻 6 套版式
+    （契约 §4 的明确限制），模板参数留着是为了和前端预览选择保持一致。
+    文件名按 RFC 5987 编码：中文标题直接拼进 Content-Disposition 会变乱码；
+    fallback 文件名用 ASCII，老客户端也能保存。
+    """
+    try:
+        version = active_resume_version(session, owner, vid)
+    except ValueError as exc:
+        err_version(exc)
+    if version.status != "confirmed":
+        err("confirmed_version_required")
+    _resolve_template_version(session, template_version_id, allow_unpublished=True)
+    data = build_resume_docx(version)
+    filename = f"resume-{(version.title or '').strip() or 'resume'}.docx"
+    headers = {
+        "Content-Disposition": f"attachment; filename=\"resume.docx\"; filename*=UTF-8''{quote(filename, safe='')}",
+    }
+    return Response(content=data, media_type=DOCX_MIME, headers=headers)
+
 
 # ===== Step 6 投递 =====
 

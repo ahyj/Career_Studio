@@ -7,7 +7,7 @@
 脚本会：
 - 在临时目录建独立 SQLite（不碰开发库），跑 alembic upgrade head；
 - 启动 8010 API、8010 对应 Worker、5180 Vite（避开开发服务的 8000/5173）；
-- 用 Playwright（系统 Chrome/Edge）跑工作台/资料库/文档/投递/设置五条流程；
+- 用 Playwright（系统 Chrome/Edge）跑工作台/资料库/简历导出 PDF/投递/设置五条流程；
 - 结束后清理进程与临时目录；失败时把截图写进临时目录并打印路径。
 """
 import json
@@ -110,6 +110,8 @@ def call(method: str, path: str, payload=None):
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
 E2E_USER = "e2e-admin"
 E2E_PASSWORD = "e2e-password"
+# seed 造的简历/版本 id：v2 起文档导出并入 /resumes，浏览器要直接打开这份简历才能导出 PDF。
+SEED_IDS: dict[str, str] = {}
 
 
 def login_for_e2e() -> None:
@@ -121,6 +123,8 @@ def login_for_e2e() -> None:
 def seed() -> None:
     resume = call("POST", "/api/resumes", {"title": "E2E 简历"})
     version = resume["versions"][0]
+    SEED_IDS["resume_id"] = resume["id"]
+    SEED_IDS["version_id"] = version["id"]
     call("PUT", f"/api/resume-versions/{version['id']}/items", {
         "revision": version["revision"],
         "items": [
@@ -192,8 +196,10 @@ def main() -> int:
         def workspace() -> None:
             page.goto(WEB + "/", wait_until="networkidle")
             page.wait_for_timeout(800)
-            assert "今天先把哪一步往前推" in page.locator(".page-head h1").inner_text()
-            assert page.locator(".stats li").count() == 5
+            # 2026-11-02 视觉改造：工作台标题与结构变更，KPI 卡片行已移除，改为目标岗位 + 流程 + 待办。
+            assert "把下一步" in page.locator(".page-head h1").inner_text()
+            assert page.locator(".focus").count() == 1
+            assert "继续审核" in page.content()
 
         def library() -> None:
             sample = temp_root / "e2e-notes.md"
@@ -207,7 +213,10 @@ def main() -> int:
             page.wait_for_function("() => document.querySelector('.text-body')?.innerText.includes('FastAPI')", timeout=10000)
 
         def documents() -> None:
-            page.goto(WEB + "/documents", wait_until="networkidle")
+            # 列表与编辑已拆成两个路由：先打开编辑页，再在「导出与模板」弹窗里生成 PDF。
+            page.goto(WEB + f"/resumes/{SEED_IDS['resume_id']}", wait_until="networkidle")
+            page.get_by_role("button", name="导出与模板").click()
+            page.wait_for_selector(".el-dialog", timeout=10000)
             page.get_by_role("button", name="生成 PDF").click()
             page.wait_for_function("() => [...document.querySelectorAll('.doc-row')].some(row => row.innerText.includes('已生成'))", timeout=90000)
             response = page.request.get(API + "/api/documents")
@@ -222,7 +231,10 @@ def main() -> int:
             page.wait_for_timeout(1000)
             card = page.locator(".app-card").filter(has_text="E2E 岗位").first
             assert card.count() == 1
-            card.locator(".status-edit .el-button").click()
+            # 2026-11-02 视觉改造：状态更新改为「先选下一状态，再点更新状态」。
+            card.locator(".status-edit .el-select").click()
+            page.locator(".el-select-dropdown__item").filter(has_text="已投递").first.click()
+            card.get_by_role("button", name="更新状态").click()
             page.wait_for_function("() => document.querySelector('.notice')?.innerText.includes('已更新为')", timeout=15000)
             card.get_by_role("button", name=re.compile("^历史")).click()
             page.wait_for_timeout(500)
@@ -252,11 +264,11 @@ def main() -> int:
         def settings() -> None:
             page.goto(WEB + "/settings", wait_until="networkidle")
             page.wait_for_timeout(600)
-            assert "AI 配置只读" in page.locator(".page-head h1").inner_text()
-            assert "数据边界" in page.locator(".panel").first.inner_text() + page.content()
-            assert page.locator(".channels article").count() == 7
+            assert "设置" in page.locator(".page-head h1").inner_text()
+            assert "数据边界" in page.content()
+            assert page.locator(".channels li").count() == 7
 
-        for name, fn in (("工作台", workspace), ("资料库上传与提取", library), ("文档生成与下载", documents), ("投递状态与历史", applications), ("设置/关于", settings)):
+        for name, fn in (("工作台", workspace), ("资料库上传与提取", library), ("简历导出 PDF 与下载", documents), ("投递状态与历史", applications), ("设置/关于", settings)):
             check(name, fn)
         browser.close()
 

@@ -4,7 +4,7 @@ import json
 import re
 import time
 import unicodedata
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
@@ -386,7 +386,7 @@ def apply_suggestions(db, owner, version_id, suggestion_ids):
         if suggestion.item_id not in items or (suggestion.field not in items[suggestion.item_id].data and not suggestion.fact_adding):
             raise ValueError("ai_suggestion_not_applicable")
     latest = max(version.number for version in source.resume.versions)
-    draft = ResumeVersion(resume_id=source.resume_id, owner_id=owner, number=latest + 1, title=source.title, restored_from_id=source.id)
+    draft = ResumeVersion(resume_id=source.resume_id, owner_id=owner, number=latest + 1, title=source.title, restored_from_id=source.id, updated_at=datetime.now(timezone.utc))
     copied_items = {item.id: ResumeItem(owner_id=owner, item_type=item.item_type, data=item.data.copy(), position=item.position, visible=item.visible) for item in source.items}
     draft.items = list(copied_items.values())
     for suggestion in suggestions:

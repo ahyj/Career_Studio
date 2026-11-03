@@ -321,3 +321,63 @@
 - OCR 仅支持 PDF（用户决定）：关闭图片上传；三份 PDF 验收通过，阈值/模式告警 + 校正保存。
 - 验证：pytest **199 passed**；前端 tsc/vitest 26/build 通过；E2E 5/5（隔离 8010/5180 端口）。
 - 遗留：admin 登录冒烟与 `.env` 初始密码不一致，未擅自重置；首次 push/CI 未做。
+
+## 简历能力增强：6 套模板 / 结构化编辑器 / DOCX 导出（2026-11-01）
+
+- 授权：用户 2026-11-01 选择「B. 完整：功能模块 + 预览 + 模板 6 套 + 照片 + 模块排序/标题配色 + DOCX 导出」；契约 `docs/handoffs/2026-11-01-resume-enhancement-contract.md`；参考 `D:\resume-builder` 的版式与交互思路（不复制其代码结构）。模板 6 套属按用户指令提前实现 `docs/05` 的 `FUT-09`/`FUT-18`。
+- 后端：`project_resume` 扩展 `honors`/`layout`/`photo`；新增 `honor`/`layout` 两种 `item_type`；`layout` 白名单兜底（顺序/小标题/配色/分隔线），`allow_draft` 只给 HTML 预览，PDF/DOCX 仍只接受 confirmed。
+- 模板：`0018_resume_templates` 为 3 套旧模板各加 v2、并插入现代简约/优雅知性/开放两栏 3 套新模板；旧 v1 内容零改动；`list_published_templates` 改为每套模板只返回最新发布版本（接口仍 6 条，旧版本留给历史文档复现）。模板只用系统字体、无脚本/外链/外部字体，版式经 body CSS 变量（`--accent`/`--line`/`--line-width`）承接。
+- 预览：`GET /resume-versions/{vid}/preview` 改为返回模板 HTML（draft 可预览，只读投影不落库）；`preview.pdf` 保持只接受 confirmed；文档工作室预览仍为 PDF。
+- DOCX：新增 `resume_docx.py` + `GET /resume-versions/{vid}/docx`，通用单栏（姓名/意向/联系方式/照片 + 按 `layout.section_order` 的模块），微软雅黑并设 `w:eastAsia`、A4 16mm；明确不复刻 6 套版式。
+- 前端：`/resumes` 改为结构化表单 + 照片（压缩到长边 420px、JPEG 0.85，data URL 内联）+ 版式设置（模块顺序/小标题/标题色/分隔线）+ A4 模板 HTML 实时预览；`/documents` 6 张模板卡片、页边距 10–24mm、导出 Word；新增纯逻辑层 `resumeEditor.ts`/`documentStudio.ts` 及 spec。
+- 决策：不新增依赖（复用 `python-docx`）；`layout` 作为版本条目随 `items` 整体替换提交，不另建接口；预览不落库；不因支持 draft 预览放宽 PDF/DOCX 闸门。
+- 测试与验证：pytest **295 passed / 0 failed**（本机 `.env` 配了 A6-CONTENT 曾让 `test_content_audit_unconfigured_is_unavailable` 失败，已由 conftest 清空 `DIFY_CONTENT_AUDIT_*` 修复）；前端 vitest **11 files / 100 tests**、`vite build` 通过（Resumes chunk 56.14 kB / gzip 18.20 kB）；E2E **5/5**（channel=chrome，AI 关闭）；迁移 0018 往返 6/9 → 3/3 → 6/9，PG 开发库已到 0018；视觉 QA 6 套版式结构互不相同。
+- 卡点：`test_documents.py`/`test_template_compact.py` 原按 3 套模板断言，需同步为「6 套 + 每套取最新版」；`documents.options` 的 `margin_mm` 在预览/生成两处必须同名同值（前端统一走 `studioOptions()`）；照片接近 800,000 字符时 HTML 会逼近 2MB 上限，可能 400 `document_too_large`。
+- 遗留：DOCX 未做 Word/WPS 人工视觉验收；旧 v1 模板不渲染照片/荣誉；真实 Dify（含 A6-CONTENT）未跑，E2E 只在 AI 关闭时通过；像素级字体回归未做。
+- 文档：同步 `docs/01`、`02`、`05`、`07`、`08`、`09` 与本文件，并新增交接 `docs/handoffs/2026-11-01-resume-enhancement.md`。
+
+## 简历工作台 v2：页面合并 / 字段模块化 / 实时预览（2026-11-01 第二轮）
+
+- 授权：用户 2026-11-01 第二轮反馈 6 条（侧栏「文档」并入简历页、新建前选模板、版本/确认区放最底部、版式改模块拖拽并删小标题/配色/分隔线、基础信息字段模块化、实时预览无延迟不闪烁）；唯一契约 `docs/handoffs/2026-11-01-resume-workspace-v2-contract.md`。
+- 页面：`/documents` 页面删除（`main.ts` 保留 `redirect: '/resumes'`），`Documents.vue` 移除；简历页改为工作台——空态三步提示 + 先选模板再创建；编辑态左「基础信息 + 模块卡片」右「`LivePreview` + `DocumentPanel`」；底部「版本与确认」（版本选择/历史恢复/核对勾选/确认/删除）。顶部不再出现版本、确认与删除。
+- 数据：`basics.data` 增加 `fields{show,label}` 与 `age`/`years`，编辑器不再写 `summary`/`photo_shape`；`layout.data` 只写 `section_order`（只含已添加模块）与 `template_version_id`，`section_titles`/`title_color`/`line_color`/`line_width`/`show_lines` 不再由前端写入（服务端继续给默认值兼容旧数据）。
+- 后端：`documents.py` 抽出 `project_items(items)`，`project_resume(..., items=None)` 支持条目覆盖；新增 `_field_flags`/`_project_basics`（contact 顺序 phone→email→city→years→age，title 不参与 contact；title 隐藏时把 contact 挪进 title、contact 置空，避免模板副标题出现孤立「 · 」）；新增 `POST /api/resume-versions/{vid}/preview-html`（`PreviewRenderIn`：`items` 1–200 条、`extra=forbid`，不写库、不涨 revision，draft 可渲染；HTML 超 2MB → 400 `document_too_large`）。
+- 前端：新增 `TemplatePicker.vue`（6 张版式缩略卡）、`LivePreview.vue`（`DOMParser` 取 `<style>`/`<body>` 写入 shadow root，A4 794px 按容器 `scale()`，120ms 防抖 + 序号丢弃过期响应，失败保留旧内容）、`DocumentPanel.vue`（模板切换/版式微调/生成下载 PDF/导出 Word/历史）；`resumeEditor.ts` 增加字段增删/标签开关、`section_order` 增删/上下移/拖拽重排与照片固定方形；`resumeSave.ts` 保存前去掉旧 `photo_shape`；`documentStudio.ts` 增加 `previewRenderUrl`/`previewBody`/`PREVIEW_HTML_DEBOUNCE_MS=120`。
+- 决策：不新增依赖（原生 HTML5 DnD，不引拖拽库）；不新增模板版本（复用 6 套）、不改迁移；实时预览走服务端渲染以保持与 PDF 同一投影；`preview-html` 只读，不放宽 PDF/DOCX 的 confirmed 闸门；`layout` 仍随 `items` 整体替换提交，不另建接口。
+- 测试与验证：pytest **305 passed / 0 failed**（52.67s）；前端 vitest **11 files / 121 tests**；`vite build` 通过（Resumes chunk 95.07 kB / gzip 30.91 kB）；E2E **5/5**（channel=chrome，流程「简历导出 PDF 与下载」改为在 `/resumes` 导出）；浏览器 QA：6 套模板、侧栏无「文档」、picker 6 卡、预览无 iframe、实时预览首次 3ms/修改后 189ms、模块拖拽可用（自动化 `drag_to` 不触发 HTML5 DnD，手动鼠标序列可重排；另有上移/下移按钮）、PDF 生成后历史「已生成」、390px 无横向溢出。
+- 卡点：LivePreview 不能每次输入都重建 shadow root（会闪）；用 `replaceChildren` 只替换内容 + 请求序号丢弃过期响应。拖拽只用 `dragstart/dragover/drop` 时，Playwright `drag_to` 不触发 HTML5 DnD，需保留上移/下移按钮作为键盘/触屏与自动化后备。`title` 隐藏兼容必须放在投影层，改模板会让 6 套模板同时漂移。
+- 遗留/限制：HTML 预览不分页（内容超过一页纸面自然延伸，分页以 PDF 为准）；预览与 PDF 共用模板但 `@page` 边距在屏幕上不生效；生成 PDF 依赖 Worker；真实 Dify 未跑；拖拽仅桌面鼠标；`preview.pdf`/`previewUrl` 保留但导出面板不展示 PDF 预览。
+- 文档：同步 `docs/01`、`02`、`05`、`07`、`08`、`09` 与本文件，并新增交接 `docs/handoffs/2026-11-01-resume-workspace-v2.md`。
+
+## 2026-11-02 前端视觉改造（证据工作室规范）
+
+- 范围：前端全部页面按用户提供的《Career Studio 前端设计规范》（Achromatic ledger）重做视觉；后端/API/业务逻辑不改。
+- 改动：新增 `frontend/src/styles/{tokens,base,element-plus,shell}.css`（冷灰纸面、墨色主按钮、证据蓝焦点、12px 面板、禁用态对比度）；`App.vue` 改为 224px 固定侧栏 + 70px 路径栏（日期/通知）+ 线条图标 + ≤680px 顶栏/抽屉导航；工作台重做（删 KPI 行）、简历工作台、岗位/对比/建议/批量、投递看板、资料库、通知、设置、回收站、管理员、登录/注册全部统一。
+- 集成修复：390px 简历编辑区与模块卡片轨道 overflow（改 `minmax(0,1fr)`）；Element 禁用按钮文字不可见（全局修）；建议审核发送前确认不再倒出整段 JSON/照片 base64（改条目摘要）。
+- 决策：不新增依赖/UI 库；不引入第二套状态库；只改页面与样式，保持 E2E 钩子与仍存功能入口（登录/注册/管理员/回收站/批量匹配）。
+- 验证：vitest **12 files / 133 tests**（视觉改造时 121）、`vite build` 通过、E2E **5/5**、视觉 QA 12 页 × 1440/1024/768/390 无横向溢出、关键页面截图核对。
+- 遗留：岗位公司/地点/薪资/最近编辑字段当时后端缺失（工作台/对比显示「未记录」）；真实 Dify 未跑；未做 axe/读屏审计。
+
+## 2026-11-03 岗位页增强（公司名 / JD 图片 / 新建弹窗 / 分页）
+
+- 授权：用户要求岗位页三项改造，并同意最小后端改动（`jobs.company`、`job_versions.jd_image`）。契约：`docs/handoffs/2026-11-03-jobs-page-contract.md`。
+- 后端：迁移 `0019`（`batch_alter_table`，`jobs.company VARCHAR(200) NULL`、`job_versions.jd_image TEXT NULL`，旧数据 NULL→接口空串）；`JobCreate`/`JobVersionUpdate`/`GET /api/jobs` 透出两字段；`update_job_version` 的 `None=不修改、空串=清空`；非法图片前缀静默存 NULL，超长 422；`job_versions` 新建版本复制 `jd_image` 且摘要包含该字段。
+- 前端：`Jobs.vue` 新建岗位改 `el-dialog`（名称必填/公司/JD 文字）；公司名展示于列表与报告头；JD 文字/图片双模式（canvas 压缩 ≤1600 边/0.85/800k，图片模式禁用 AI 提取并说明原因）；结构化要求说明卡 + 分类/权重/必选引导；左栏客户端分页每页 8 条 + 搜索回第 1 页；纯函数抽到 `pages/jobsPage.ts` 并补 12 个单测。
+- 决策：公司名是 Job 级（同岗位新 draft 改公司会改变历史版本展示）；JD 图片存 data URL（与简历照片同模式），不做图片 OCR/自动提取；分页仅前端，不新增分页 API。
+- 验证：后端 pytest **313 passed / 0 failed**（新增 8 例含迁移往返/版本复制）；前端 vitest **12 files / 133 tests**；`vite build` 通过；E2E **5/5**；迁移 `0018 → 0019 → 0018 → head` 往返通过；PG 开发库升级到 `0019`（列校验通过）；QA 12 岗位分页 1/2、新建弹窗、图片 JD 模式截图核对，4 宽度无横向溢出。
+- 卡点/遗留：`services/job_versions.py` 原本不复制 `jd_image`，本批补上；岗位地点/薪资/最近编辑仍无字段；岗位报告仍要手动点匹配历史；图片模式不自动提取要求。
+
+## 2026-11-03 简历页简化 + 参考项目 9 套模板
+
+- 授权：用户要求（1）编辑页去掉页头统计/导出等，只留简历编写与实时预览；（2）去掉「版本与确认」，改为编辑后自动保存；（3）模板按 `D:\resume-builder\resume-builder` 的 9 套做。未授权测试/构建，本轮未跑测试套件。
+- 前端：`Resumes.vue` 删除页头（标题/返回/字数/完成度/导出与模板）、完成度提示、版本与确认卡片、导出弹窗与 `DocumentPanel` 引用；只保留左编辑 + 右预览，预览顶栏显示「自动保存/已保存」；模块管理仍是图 4 式弹窗。自动保存沿用既有 900ms 防抖 + revision 乐观锁。
+- 模板：新增迁移 `0021_resume_templates_reference.py`，插入参考项目 9 套（bizblue/open/titlebg/titlebglight/clean/classic/modern/elegant/compact），旧 6 套模板版本仅置 `published=False`、html/css 不动；`/api/templates` 返回 9 套。前端 `documentStudio.ts` 补 5 个新 layout 的缩略图骨架，模板文案去掉「六套」固定数量。
+- 兼容：`preview`/`preview-html`/`preview.pdf`/`docx` 允许显式引用已下架模板（旧简历 layout 还指向旧版本）；`create_document` 仍拒绝未发布模板。
+- 补充（同日第二轮）：编辑页预览顶栏加「模板」按钮，可直接换模板（写 `layout.template_version_id`，随自动保存持久化）；屏幕预览页边距从写死的 10mm/12mm 改为与 PDF 一致的 `margin_mm`（默认 16mm），同一模板的预览/导出留白一致，缓解“预览太紧凑”。
+- 补充（同日第三轮）：模板弹窗改横排滑动（卡片固定宽 + scroll-snap，9 套一屏可横滑）；基础信息字段字号降到 12/13px、字段卡间距 16px、照片框 96px 且 `object-fit: contain`（竖版照片不再被方形裁切）；实时预览增加 50%–200% 缩放（`LivePreview` 新增 `zoom` prop，只重排不重新请求 HTML），预览顶栏显示百分比与重置。
+- 补充（同日第四轮）：模板弹窗改成横排滑动卡片；照片框改 3:4（96×128）且 `object-fit: contain`；基础信息去掉每个字段的「移除」，统一「管理字段」弹窗开关，新增「主页/博客」字段，新建默认只显示姓名/求职意向/邮箱/电话（城市默认隐藏）；编辑页左上加「返回」；编辑区改为一个大盒子，模块之间用横线分隔，模块管理按钮移到盒子右上角。
+- 补充（同日第五轮）：简历列表卡片右上角加「更多」（复制/重命名/删除）；侧栏可折叠为图标栏；移除全局顶部面包屑栏；编辑页改为铺满视口；缩放去掉重置；模块管理拖动修复（整行 draggable）、删上下移按钮、删除按钮改「删除模块」并加拖动提示；条目去掉上移/下移/显示开关；所有时间改为年月选择器 + 至今；项目经历改为「项目描述」；模块底部新增按钮改主色。
+- 补充（同日第六轮）：列表卡片加更多菜单（复制/重命名/删除，删除二次确认）；侧栏可折叠为图标列；移除顶部面包屑栏并让编辑页铺满视口；缩放去掉重置；模块管理整行可拖拽、删上下移、删除按钮改文案并加拖动提示；条目去掉上下移与显示开关；时间统一年月选择器并支持「至今」；项目经历改项目描述；模块底部新增按钮改主色。
+- 补充（同日第七轮）：侧栏折叠改为保留原有纵向占位、只隐藏文字（下方通知/回收站/设置也只留图标）；工作经历要点改为「工作描述」；模块底部新增按钮颜色改回墨色；列表三点菜单的删除改红色；拖动提示从编辑面板头移到模块管理弹窗。
+- 验证：未按用户要求跑 pytest/vitest/build/e2e；后端仅做 py_compile 与 9 套模板 Jinja 冒烟渲染；PG 开发库已升级到 `0021`（15 模板 / 18 版本 / 9 发布）。同步改了受模板数量影响的 5 个后端测试断言，未执行。
+- 遗留：编辑页不再有确认入口，草稿无法变成 confirmed，因此匹配/PDF/Word/投递目前不能用新编辑的简历（旧 confirmed 版本仍可预览/导出）；真实 Chromium 打印分页未验。

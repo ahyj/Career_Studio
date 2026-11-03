@@ -4,6 +4,11 @@ from .common import ItemIn
 
 class ResumeCreate(BaseModel): title: str
 
+class ResumeRename(BaseModel):
+    """重命名只改简历显示名，不动版本正文与状态。"""
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+
 class ItemsUpdateIn(BaseModel):
     """PUT /resume-versions/{vid}/items 的请求体。
 
@@ -20,8 +25,26 @@ class ItemsUpdateIn(BaseModel):
 
 class ItemOut(ItemIn): id: str
 
+class PreviewRenderIn(BaseModel):
+    """POST /resume-versions/{vid}/preview-html 的请求体（契约 §3）。
+
+    为什么用请求体条目而不是先保存：编辑器实时预览发生在 900ms 保存防抖之前，
+    若先 PUT 再渲染，每次输入都会写库、涨 revision，还可能把半成品条目留在
+    版本历史里；items 只作为本次投影的输入，不落库。
+    template_version_id 缺省时用第一条已发布模板；options 与 /preview 同源。
+    """
+    model_config = ConfigDict(extra="forbid")
+    template_version_id: str | None = None
+    options: dict = Field(default_factory=dict)
+    # 1–200 条：空列表没有可渲染内容；上限防止超大请求拖垮渲染线程。
+    items: list[ItemIn] = Field(min_length=1, max_length=200)
+
 class VersionOut(BaseModel):
-    """版本对外结构；revision 必须返回，客户端下次保存时原样带回。"""
-    model_config = ConfigDict(from_attributes=True); id: str; number: int; status: str; kind: str; title: str; revision: int; items: list[ItemOut]
+    """版本对外结构；revision 必须返回，客户端下次保存时原样带回。
+
+    created_at/updated_at 供「我的简历」列表显示最后修改时间；旧数据 updated_at 为空时
+    前端回落到 created_at，所以这里允许 None。
+    """
+    model_config = ConfigDict(from_attributes=True); id: str; number: int; status: str; kind: str; title: str; revision: int; created_at: datetime; updated_at: datetime | None = None; items: list[ItemOut]
 
 class ResumeOut(BaseModel): model_config = ConfigDict(from_attributes=True); id: str; title: str; versions: list[VersionOut]

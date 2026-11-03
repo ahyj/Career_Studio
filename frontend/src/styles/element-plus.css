@@ -1,0 +1,104 @@
+/**
+ * Element Plus 主题覆盖：把默认蓝色/圆角/阴影收敛到设计规范（墨色主按钮、结构线、12px 浮层）。
+ *
+ * 只覆盖外观变量与少量组件细节，不改组件行为；页面仍按需 import 组件。
+ * 主色映射见 tokens.css 的 --el-color-* 段，这里补组件级样式。
+ */
+.el-button {
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  font-weight: 400;
+  border-color: var(--control-line);
+}
+.el-button--primary { border-color: var(--ink); }
+.el-button--small { min-height: 30px; }
+.el-button.is-text { min-height: 28px; }
+/* 禁用态：Element 默认只换背景，primary 的文字仍是白色，在浅色底上几乎不可读。
+   规范要求「禁用操作说明原因，不能只变灰」，这里先把文字收敛到次要墨色。 */
+.el-button.is-disabled,
+.el-button.is-disabled:hover,
+.el-button.is-disabled:focus {
+  color: var(--muted);
+  background: var(--soft);
+  border-color: var(--line);
+}
+
+/* 输入控件：40px 高、浅结构线、聚焦用证据蓝（规范：焦点与数据用蓝）。 */
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--control-line) inset;
+  background: var(--surface);
+}
+.el-textarea__inner { padding: 9px 11px; }
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px #d9e6f9;
+}
+.el-input__inner,
+.el-select__placeholder { color: var(--ink); }
+.el-input__inner::placeholder,
+.el-textarea__inner::placeholder { color: #8d9298; }
+
+.el-switch { --el-switch-on-color: var(--ink); --el-switch-off-color: #c4cad0; }
+.el-slider { --el-slider-main-bg-color: var(--ink); --el-slider-runway-bg-color: #dfe3e7; }
+.el-checkbox { --el-checkbox-checked-bg-color: var(--ink); --el-checkbox-checked-input-border-color: var(--ink); }
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background: var(--ink);
+  border-color: var(--ink);
+  box-shadow: -1px 0 0 0 var(--ink);
+}
+
+.el-tag {
+  border-radius: var(--radius-pill);
+  border-color: transparent;
+  background: var(--soft);
+  color: #555b61;
+  font-size: 12px;
+}
+.el-tag--success { background: var(--state-ok-bg); color: var(--positive); }
+.el-tag--warning { background: var(--state-warn-bg); color: var(--warn); }
+.el-tag--info { background: var(--state-info-bg); color: var(--accent); }
+
+/* 浮层：只有弹窗/抽屉/下拉用阴影。 */
+.el-dialog {
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: var(--shadow-overlay);
+}
+.el-dialog__header { padding: 0 0 16px; }
+.el-dialog__title { font-size: 20px; font-weight: 600; color: var(--ink); }
+.el-dialog__body { padding: 0; color: var(--ink); }
+.el-dialog__footer { padding: 20px 0 0; }
+.el-overlay { background-color: rgb(32 35 38 / 33%); }
+.el-drawer { box-shadow: var(--shadow-drawer); }
+.el-drawer__header { margin-bottom: 12px; color: var(--ink); }
+.el-drawer__body { background: var(--ground); }
+
+.el-dropdown-menu {
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-overlay);
+  padding: 6px;
+}
+.el-dropdown-menu__item { border-radius: 4px; padding: 8px 10px; }
+
+.el-alert { border-radius: var(--radius-sm); }
+.el-alert--error { background: #fdf1f0; }
+.el-empty__description p { color: var(--muted); }
+
+/* 加载态：保留布局，不做装饰性闪烁（规范 §6 加载）。 */
+.el-skeleton.is-animated .el-skeleton__item { animation: none; background: #e4e7ea; }
+
+.el-message { border-radius: var(--radius-sm); border-color: var(--line); }
+.el-message-box {
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: var(--shadow-overlay);
+}
+.el-message-box__title { font-size: 18px; font-weight: 600; }
+.el-message-box__message { color: var(--muted); }
+
+.el-table { --el-table-border-color: var(--line); --el-table-header-bg-color: transparent; --el-table-row-hover-bg-color: var(--soft); }
+.el-table th.el-table__cell { color: var(--muted); font-weight: 400; font-size: 12px; }

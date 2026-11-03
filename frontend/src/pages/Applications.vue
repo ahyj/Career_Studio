@@ -36,6 +36,8 @@ type Stats = {
   stage_durations: Array<{ stage: string; average_days: number; samples: number }>
   note: string
 }
+/** 看板列定义：只决定展示分组，不参与状态机。 */
+type Lane = { key: string; label: string; hint: string; statuses: string[] }
 
 const STATUSES = [
   { value: 'pending', label: '待投递', type: 'info' },
@@ -49,6 +51,14 @@ const STATUSES = [
 ] as const
 const FORWARD = ['pending', 'applied', 'screening', 'assessment', 'interview', 'offer']
 const TERMINAL = ['rejected', 'withdrawn']
+// 契约 §4.6 的展示映射：pending / applied+screening+assessment / interview / offer+rejected+withdrawn。
+// 更新状态仍走 /api/applications/{id}/status，界面不提供任意跳转。
+const LANES: Lane[] = [
+  { key: 'pending', label: '待投递', hint: '材料就绪，还没投出', statuses: ['pending'] },
+  { key: 'sent', label: '已投递', hint: '已投出，等回音', statuses: ['applied', 'screening', 'assessment'] },
+  { key: 'interview', label: '面试中', hint: '进入面试环节', statuses: ['interview'] },
+  { key: 'closed', label: '已结束', hint: 'Offer 与终止归档', statuses: ['offer', 'rejected', 'withdrawn'] },
+]
 // STAR 固定四项，顺序即讲述顺序；空字段显示“待补充”，不替用户编经历。
 const STAR_PARTS = [
   { key: 'situation', label: '情境' },
@@ -108,11 +118,27 @@ const confirmedResumes = computed(() =>
 const readyDocuments = computed(() => documents.value.filter((document) => document.status === 'ready' && (!resumeVersionId.value || document.resume_version_id === resumeVersionId.value)))
 const filtered = computed(() => (filter.value ? applications.value.filter((application) => application.status === filter.value) : applications.value))
 const counts = computed(() => Object.fromEntries(STATUSES.map((status) => [status.value, applications.value.filter((application) => application.status === status.value).length])))
+// 看板只重排 filtered，不新增请求；筛选条清空时四列即全部记录。
+const lanes = computed(() =>
+  LANES.map((lane) => ({ ...lane, items: filtered.value.filter((application) => laneOf(application.status) === lane.key) })),
+)
 // 编辑中的缺口以多行文本保存，计数要跟着输入实时变，不能再用服务端旧数组。
 const prepWeaknessList = computed(() => parseWeaknesses(prepWeaknesses.value))
 
 function statusMeta(value: string) {
   return STATUSES.find((status) => status.value === value) || { value, label: value, type: 'info' as const }
+}
+/** 未知状态归入「已结束」，避免记录在四列看板上消失。 */
+function laneOf(status: string) {
+  const lane = LANES.find((item) => item.statuses.includes(status))
+  return lane ? lane.key : 'closed'
+}
+/** 状态标签只决定展示色；状态含义始终由文字表达，不靠颜色单独传递。 */
+function statusPill(value: string) {
+  if (value === 'interview' || value === 'offer') return 'pill ok'
+  if (value === 'screening' || value === 'assessment') return 'pill warn'
+  if (value === 'pending' || value === 'applied') return 'pill info'
+  return 'pill'
 }
 function jobTitle(application: Application) {
   const version = jobVersions.value.find((item) => item.id === application.job_version_id)
@@ -125,6 +151,10 @@ function resumeTitle(application: Application) {
 function formatDate(value: string | null) {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+/** 关键日期：有投递时间用它，没有就用创建时间，并写明是哪一种。 */
+function keyDate(application: Application) {
+  return application.applied_at ? `投递 ${formatDate(application.applied_at)}` : `创建 ${formatDate(application.created_at)}`
 }
 function allowedTargets(current: string) {
   if (TERMINAL.includes(current)) return []
@@ -456,11 +486,12 @@ onMounted(() => {
   <section class="applications">
     <header class="page-head">
       <div>
-        <p class="kicker">投递台</p>
-        <h1>把定制版本和 PDF，落成一条可回看的投递记录</h1>
-        <p class="lede">创建时固定引用岗位版本、确认简历与 PDF；之后主简历怎么改，都不影响这条记录。</p>
+        <h1>投递跟踪</h1>
+        <p class="lede">记录每一次推进，也保留当时投出的那一版。看板只做分组展示，状态更新仍走服务端校验。</p>
       </div>
-      <el-tag v-if="applications.length" effect="plain" round>{{ applications.length }} 条投递</el-tag>
+      <div class="actions">
+        <span v-if="applications.length" class="pill">{{ applications.length }} 条投递</span>
+      </div>
     </header>
 
     <el-skeleton v-if="state === 'loading'" :rows="6" animated />
@@ -469,123 +500,65 @@ onMounted(() => {
     </el-alert>
 
     <template v-else>
-      <section v-if="stats" class="stats-panel" aria-label="投递统计">
-        <div class="stats-head">
-          <div>
-            <p class="kicker">V1.5 · 投递分析</p>
-            <h2>漏斗、渠道与阶段耗时</h2>
-          </div>
-          <div class="stats-actions">
-            <el-tag effect="plain" round>样本 {{ stats.sample_size }} 条</el-tag>
-            <el-button size="small" :loading="exporting === 'csv'" @click="exportApplications('csv')">导出 CSV</el-button>
-            <el-button size="small" :loading="exporting === 'xlsx'" @click="exportApplications('xlsx')">导出 XLSX</el-button>
-          </div>
-        </div>
-        <el-alert v-if="stats.small_sample" type="warning" :closable="false" show-icon title="样本少于 5 条，以下比例只作记录，不解读为趋势。" class="stats-alert" />
-        <div class="funnel">
-          <div v-for="status in FORWARD" :key="status" class="funnel-step">
-            <small>{{ statusMeta(status).label }}</small>
-            <strong>{{ stats.reached_counts[status] || 0 }}</strong>
-            <span>当前 {{ stats.current_counts[status] || 0 }}</span>
-          </div>
-        </div>
-        <div class="stats-grid">
-          <div class="stats-block">
-            <h3>渠道</h3>
-            <el-empty v-if="!stats.channels.length" description="暂无渠道数据" :image-size="48" />
-            <ul v-else class="stats-list">
-              <li v-for="row in stats.channels" :key="row.channel">
-                <span>{{ row.channel }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
-              </li>
-            </ul>
-          </div>
-          <div class="stats-block">
-            <h3>阶段平均耗时</h3>
-            <el-empty v-if="!stats.stage_durations.length" description="还没有完整的阶段事件" :image-size="48" />
-            <ul v-else class="stats-list">
-              <li v-for="row in stats.stage_durations" :key="row.stage">
-                <span>{{ row.stage.replace('->', ' → ') }}</span><small>{{ row.average_days }} 天 · {{ row.samples }} 条</small>
-              </li>
-            </ul>
-          </div>
-        </div>
-        <div class="stats-grid">
-          <div class="stats-block">
-            <h3>按岗位版本</h3>
-            <el-empty v-if="!stats.job_versions.length" description="暂无岗位版本数据" :image-size="48" />
-            <ul v-else class="stats-list">
-              <li v-for="row in stats.job_versions.slice(0, 5)" :key="row.job_version_id">
-                <span>{{ row.job }} · {{ row.version }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
-              </li>
-            </ul>
-          </div>
-          <div class="stats-block">
-            <h3>按简历版本</h3>
-            <el-empty v-if="!stats.resume_versions.length" description="暂无简历版本数据" :image-size="48" />
-            <ul v-else class="stats-list">
-              <li v-for="row in stats.resume_versions.slice(0, 5)" :key="row.resume_version_id">
-                <span>{{ row.title }} · {{ row.version }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
-              </li>
-            </ul>
-          </div>
-        </div>
-        <p class="stats-note">{{ stats.note }}</p>
-        <p v-if="statsError" class="stats-error">{{ statsError }}</p>
-      </section>
-      <div class="pipeline" role="group" aria-label="投递状态筛选">
-        <button type="button" class="pipe-chip" :class="{ active: !filter }" @click="filter = ''">
-          <span>全部</span><strong>{{ applications.length }}</strong>
+      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+      <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" class="page-alert" />
+
+      <div class="toolbar" role="group" aria-label="按投递状态筛选">
+        <button type="button" class="chip" :class="{ active: !filter }" @click="filter = ''">
+          全部 <strong>{{ applications.length }}</strong>
         </button>
         <button
           v-for="status in STATUSES"
           :key="status.value"
           type="button"
-          class="pipe-chip"
+          class="chip"
           :class="{ active: filter === status.value }"
           @click="filter = status.value"
         >
-          <span>{{ status.label }}</span><strong>{{ counts[status.value] || 0 }}</strong>
+          {{ status.label }} <strong>{{ counts[status.value] || 0 }}</strong>
         </button>
       </div>
 
-      <div class="layout">
-        <aside class="create-panel">
-          <h2>新建投递</h2>
-          <label class="field">岗位版本<el-select v-model="jobVersionId" placeholder="选择已确认岗位"><el-option v-for="version in jobVersions" :key="version.id" :label="`${version.jobTitle} · 版本 ${version.number}`" :value="version.id" /></el-select></label>
-          <label class="field">简历版本<el-select v-model="resumeVersionId" placeholder="选择已确认简历" @change="resetResumeFilter"><el-option v-for="version in confirmedResumes" :key="version.id" :label="`${version.resumeTitle} · 版本 ${version.number}`" :value="version.id" /></el-select></label>
-          <label class="field">PDF（可选）<el-select v-model="documentId" placeholder="不选则标记待补材料"><el-option v-for="document in readyDocuments" :key="document.id" :label="`${document.page_count ?? '?'} 页 · ${document.id.slice(0, 8)}`" :value="document.id" /></el-select></label>
-          <label class="field">渠道<el-input v-model="channel" maxlength="120" placeholder="内推 / 官网 / 招聘平台" /></label>
-          <label class="field">备注<el-input v-model="notes" type="textarea" :rows="2" maxlength="2000" placeholder="可选" /></label>
-          <el-button type="primary" :loading="creating" :disabled="!jobVersionId || !resumeVersionId" @click="create">创建投递</el-button>
-          <p class="hint">没有 PDF 也能创建，会显示“待补材料”；补 PDF 后重新生成再关联。</p>
-        </aside>
+      <section v-if="state === 'empty'" class="panel panel-pad empty-lane">
+        <h2>还没有投递记录</h2>
+        <p>在下方「记录一条投递」里固定岗位版本、确认简历与 PDF；之后每一次推进都会追加历史。</p>
+      </section>
 
-        <section class="list-panel">
-          <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-          <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
-          <el-empty v-if="!filtered.length" description="还没有投递记录；先从左侧创建一条。" />
-
-          <ul v-else class="app-list">
-            <li v-for="application in filtered" :key="application.id" class="app-card">
+      <div v-else class="kanban">
+        <section v-for="lane in lanes" :key="lane.key" class="lane" :aria-labelledby="`lane-${lane.key}`">
+          <div class="lanehead">
+            <div>
+              <h2 :id="`lane-${lane.key}`">{{ lane.label }}</h2>
+              <p>{{ lane.hint }}</p>
+            </div>
+            <span class="lane-count num">{{ lane.items.length }}</span>
+          </div>
+          <ul v-if="lane.items.length" class="lane-body">
+            <li v-for="application in lane.items" :key="application.id" class="app-card">
               <div class="app-head">
-                <div>
-                  <strong>{{ jobTitle(application) }}</strong>
-                  <small>{{ resumeTitle(application) }}</small>
-                </div>
-                <el-tag :type="statusMeta(application.status).type" effect="light">{{ statusMeta(application.status).label }}</el-tag>
+                <h3>{{ jobTitle(application) }}</h3>
+                <span :class="statusPill(application.status)">{{ statusMeta(application.status).label }}</span>
               </div>
-              <div class="app-meta">
-                <span>投递：{{ formatDate(application.applied_at) }}</span>
-                <span v-if="application.channel">渠道：{{ application.channel }}</span>
-                <a v-if="application.document_id" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF</a>
-                <span v-else class="missing">待补材料</span>
+              <p class="app-version">{{ resumeTitle(application) }}</p>
+              <dl class="app-facts">
+                <div><dt>关键日期</dt><dd>{{ keyDate(application) }}</dd></div>
+                <div v-if="application.channel"><dt>渠道</dt><dd>{{ application.channel }}</dd></div>
+                <div>
+                  <dt>材料</dt>
+                  <dd>
+                    <a v-if="application.document_id" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF</a>
+                    <span v-else class="missing">待补材料</span>
+                  </dd>
+                </div>
+              </dl>
+              <p v-if="application.notes" class="app-notes">{{ application.notes }}</p>
+              <div class="app-links">
                 <button type="button" class="link" @click="openCoverLetter(application)">求职信</button>
                 <button type="button" class="link" @click="openInterviewPrep(application)">面试准备</button>
                 <button type="button" class="link" @click="expandedId = expandedId === application.id ? '' : application.id">
                   {{ expandedId === application.id ? '收起历史' : `历史 ${application.events.length}` }}
                 </button>
               </div>
-              <p v-if="application.notes" class="app-notes">{{ application.notes }}</p>
 
               <div v-if="allowedTargets(application.status).length" class="status-edit">
                 <el-select v-model="editFor(application).status" size="small" placeholder="下一状态">
@@ -607,8 +580,124 @@ onMounted(() => {
               </ol>
             </li>
           </ul>
+          <p v-else class="lane-empty">没有记录</p>
         </section>
       </div>
+
+      <section class="panel create-panel" aria-labelledby="create-heading">
+        <div class="panel-pad">
+          <div class="panelhead">
+            <div>
+              <h2 id="create-heading">记录一条投递</h2>
+              <p>创建时固定引用岗位版本、确认简历与 PDF；之后主简历怎么改，都不影响这条记录。</p>
+            </div>
+          </div>
+          <div class="create-grid">
+            <label class="field">
+              <span class="field-label">岗位版本</span>
+              <el-select v-model="jobVersionId" placeholder="选择已确认岗位">
+                <el-option v-for="version in jobVersions" :key="version.id" :label="`${version.jobTitle} · 版本 ${version.number}`" :value="version.id" />
+              </el-select>
+            </label>
+            <label class="field">
+              <span class="field-label">简历版本</span>
+              <el-select v-model="resumeVersionId" placeholder="选择已确认简历" @change="resetResumeFilter">
+                <el-option v-for="version in confirmedResumes" :key="version.id" :label="`${version.resumeTitle} · 版本 ${version.number}`" :value="version.id" />
+              </el-select>
+            </label>
+            <label class="field">
+              <span class="field-label">PDF（可选）</span>
+              <el-select v-model="documentId" placeholder="不选则标记待补材料">
+                <el-option v-for="document in readyDocuments" :key="document.id" :label="`${document.page_count ?? '?'} 页 · ${document.id.slice(0, 8)}`" :value="document.id" />
+              </el-select>
+            </label>
+            <label class="field">
+              <span class="field-label">渠道</span>
+              <el-input v-model="channel" maxlength="120" placeholder="内推 / 官网 / 招聘平台" />
+            </label>
+            <label class="field field-wide">
+              <span class="field-label">备注（可选）</span>
+              <el-input v-model="notes" type="textarea" :rows="2" maxlength="2000" placeholder="例如：内推人、面试轮次安排" />
+            </label>
+          </div>
+          <div class="create-actions">
+            <el-button
+              type="primary"
+              :loading="creating"
+              :disabled="!jobVersionId || !resumeVersionId"
+              :title="!jobVersionId || !resumeVersionId ? '先选择岗位版本与简历版本' : ''"
+              @click="create"
+            >创建投递</el-button>
+            <p class="field-hint">没有 PDF 也能创建，会显示“待补材料”；补 PDF 后重新生成再关联。</p>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="stats" class="panel stats-panel" aria-label="投递统计">
+        <div class="panel-pad">
+          <div class="panelhead">
+            <div>
+              <h2>投递统计</h2>
+              <p>漏斗、渠道与阶段平均耗时；样本不足时只作记录。</p>
+            </div>
+            <div class="stats-actions">
+              <span class="pill">样本 {{ stats.sample_size }} 条</span>
+              <el-button size="small" :loading="exporting === 'csv'" @click="exportApplications('csv')">导出 CSV</el-button>
+              <el-button size="small" :loading="exporting === 'xlsx'" @click="exportApplications('xlsx')">导出 XLSX</el-button>
+            </div>
+          </div>
+          <el-alert v-if="stats.small_sample" type="warning" :closable="false" show-icon title="样本少于 5 条，以下比例只作记录，不解读为趋势。" class="stats-alert" />
+          <div class="funnel">
+            <div v-for="status in FORWARD" :key="status" class="funnel-step">
+              <small>{{ statusMeta(status).label }}</small>
+              <strong>{{ stats.reached_counts[status] || 0 }}</strong>
+              <span>当前 {{ stats.current_counts[status] || 0 }}</span>
+            </div>
+          </div>
+          <div class="stats-grid">
+            <div class="stats-block">
+              <h3>渠道</h3>
+              <el-empty v-if="!stats.channels.length" description="暂无渠道数据" :image-size="48" />
+              <ul v-else class="stats-list">
+                <li v-for="row in stats.channels" :key="row.channel">
+                  <span>{{ row.channel }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
+                </li>
+              </ul>
+            </div>
+            <div class="stats-block">
+              <h3>阶段平均耗时</h3>
+              <el-empty v-if="!stats.stage_durations.length" description="还没有完整的阶段事件" :image-size="48" />
+              <ul v-else class="stats-list">
+                <li v-for="row in stats.stage_durations" :key="row.stage">
+                  <span>{{ row.stage.replace('->', ' → ') }}</span><small>{{ row.average_days }} 天 · {{ row.samples }} 条</small>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <div class="stats-grid">
+            <div class="stats-block">
+              <h3>按岗位版本</h3>
+              <el-empty v-if="!stats.job_versions.length" description="暂无岗位版本数据" :image-size="48" />
+              <ul v-else class="stats-list">
+                <li v-for="row in stats.job_versions.slice(0, 5)" :key="row.job_version_id">
+                  <span>{{ row.job }} · {{ row.version }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
+                </li>
+              </ul>
+            </div>
+            <div class="stats-block">
+              <h3>按简历版本</h3>
+              <el-empty v-if="!stats.resume_versions.length" description="暂无简历版本数据" :image-size="48" />
+              <ul v-else class="stats-list">
+                <li v-for="row in stats.resume_versions.slice(0, 5)" :key="row.resume_version_id">
+                  <span>{{ row.title }} · {{ row.version }}</span><small>{{ row.total }} 条 · 进行中 {{ row.in_progress }}</small>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <p class="stats-note">{{ stats.note }}</p>
+          <p v-if="statsError" class="stats-error" role="alert">{{ statsError }}</p>
+        </div>
+      </section>
     </template>
 
     <!-- 求职信抽屉：复用投递页，不新增路由；入口在每张投递卡片。 -->
@@ -622,19 +711,21 @@ onMounted(() => {
         <div v-else-if="coverState === 'empty'" class="cover-empty">
           <el-empty description="这条投递还没有求职信" :image-size="72" />
           <el-button type="primary" :loading="coverGenerating" @click="generateCoverLetter">生成求职信</el-button>
-          <p class="hint">只基于已确认简历与岗位要求起草；生成后仍是草稿，需你修改并保存。</p>
+          <p class="field-hint">只基于已确认简历与岗位要求起草；生成后仍是草稿，需你修改并保存。</p>
         </div>
         <template v-else-if="coverLetter">
           <div class="cover-head">
             <el-tag :type="canEditCoverLetter(coverLetter.status) ? 'warning' : 'info'" effect="plain">
               {{ coverLetter.status === 'draft' ? '草稿' : coverLetter.status }}
             </el-tag>
-            <span v-if="!canEditCoverLetter(coverLetter.status)" class="hint">仅草稿可编辑，此版本只读。</span>
+            <span v-if="!canEditCoverLetter(coverLetter.status)" class="field-hint">仅草稿可编辑，此版本只读。</span>
           </div>
-          <label class="field">标题
+          <label class="field">
+            <span class="field-label">标题</span>
             <el-input v-model="coverTitle" maxlength="200" :disabled="!canEditCoverLetter(coverLetter.status)" />
           </label>
-          <label class="field">正文
+          <label class="field">
+            <span class="field-label">正文</span>
             <el-input v-model="coverContent" type="textarea" :rows="12" class="cover-body" :disabled="!canEditCoverLetter(coverLetter.status)" />
           </label>
           <p v-if="coverError" class="cover-error" role="alert">{{ coverError }}</p>
@@ -650,7 +741,7 @@ onMounted(() => {
                 </div>
               </li>
             </ol>
-            <p class="hint">引用编号在生成时固定，不可编辑；改正文不会自动重算引用。</p>
+            <p class="field-hint">引用编号在生成时固定，不可编辑；改正文不会自动重算引用。</p>
           </section>
         </template>
       </template>
@@ -672,7 +763,7 @@ onMounted(() => {
         <div v-else-if="prepState === 'empty'" class="prep-empty">
           <el-empty description="这条投递还没有面试准备" :image-size="72" />
           <el-button type="primary" :loading="prepGenerating" @click="generateInterviewPrep">生成面试准备</el-button>
-          <p class="hint">按投递固定的岗位版本与确认简历生成；只作准备提纲，不预测面试结果。</p>
+          <p class="field-hint">按投递固定的岗位版本与确认简历生成；只作准备提纲，不预测面试结果。</p>
           <p v-if="prepError" class="prep-error" role="alert">{{ prepError }}</p>
         </div>
         <template v-else-if="prep">
@@ -680,17 +771,17 @@ onMounted(() => {
             <el-tag :type="canEditInterviewPrep(prep.status) ? 'warning' : 'info'" effect="plain">
               {{ canEditInterviewPrep(prep.status) ? '草稿' : prep.status }}
             </el-tag>
-            <span class="hint">{{ prepQuestions.length }} 个问题 · {{ prepWeaknessList.length }} 条事实缺口</span>
+            <span class="field-hint">{{ prepQuestions.length }} 个问题 · {{ prepWeaknessList.length }} 条事实缺口</span>
           </div>
           <p class="prep-note">STAR 提纲与证据来自生成时的事实快照，只读；问题文本和事实缺口可改。</p>
-          <p v-if="!canEditInterviewPrep(prep.status)" class="hint">仅草稿可编辑，此版本只读。</p>
+          <p v-if="!canEditInterviewPrep(prep.status)" class="field-hint">仅草稿可编辑，此版本只读。</p>
 
           <ol v-if="prepQuestions.length" class="prep-questions">
             <li v-for="(item, index) in prepQuestions" :key="index" class="prep-question" :class="{ 'needs-fact': item.need_fact }">
               <div class="prep-index" aria-hidden="true">{{ index + 1 }}</div>
               <div class="prep-body">
                 <label class="field">
-                  <span>问题</span>
+                  <span class="field-label">问题</span>
                   <el-input
                     v-model="item.question"
                     type="textarea"
@@ -718,10 +809,10 @@ onMounted(() => {
               </div>
             </li>
           </ol>
-          <p v-else class="hint">这份提纲没有问题。</p>
+          <p v-else class="field-hint">这份提纲没有问题。</p>
 
           <label class="field prep-weaknesses">
-            <span>事实缺口（每行一条）</span>
+            <span class="field-label">事实缺口（每行一条）</span>
             <el-input
               v-model="prepWeaknesses"
               type="textarea"
@@ -744,97 +835,153 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.applications { max-width: 1180px; }
-.stats-panel { margin-bottom: 18px; padding: 18px; border: 1px solid #dfe8e1; border-radius: 12px; background: #fff; }
-.stats-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.stats-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.stats-head h2 { margin: 2px 0 0; font-size: 18px; color: #1f2d26; }
-.stats-alert { margin: 12px 0; }
-.funnel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
-.funnel-step { display: grid; gap: 3px; padding: 10px; border-radius: 8px; background: #f2f7f3; }
-.funnel-step small { color: #61746a; font-size: 12px; }
-.funnel-step strong { color: #1f5a42; font-size: 22px; line-height: 1; }
-.funnel-step span { color: #8a9a90; font-size: 11px; }
-.stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.stats-block h3 { margin: 0 0 8px; font-size: 14px; color: #33463b; }
-.stats-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.stats-list li { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid #eef3ef; color: #3f5147; font-size: 13px; }
-.stats-list small { color: #7a8a80; }
-.stats-note { margin: 12px 0 0; color: #7a8a80; font-size: 12px; line-height: 1.5; }
-.stats-error { margin: 8px 0 0; color: #8e302d; font-size: 12px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; max-width: 20em; }
-.lede { margin: 10px 0 0; color: #5d6d63; max-width: 48em; line-height: 1.6; }
-.pipeline { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 18px; }
-.pipe-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #dbe3dc; border-radius: 999px; background: #fff; color: #52645a; cursor: pointer; white-space: nowrap; }
-.pipe-chip strong { color: #28664f; }
-.pipe-chip.active { border-color: #28664f; background: #eef6f1; color: #1f5a42; }
-.pipe-chip:focus-visible { outline: 3px solid #9fbfae; outline-offset: 2px; }
-.layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 24px; align-items: start; }
-.create-panel { display: grid; gap: 14px; padding: 20px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fbfdfb; }
-.create-panel h2 { margin: 0; font-size: 17px; color: #22302a; }
-.field { display: grid; gap: 6px; font-size: 13px; color: #3f5147; font-weight: 600; }
-.hint { margin: -4px 0 0; color: #7a8a80; font-size: 12px; line-height: 1.5; }
-.list-panel { display: grid; gap: 12px; }
-.notice { margin: 0; padding: 8px 10px; border-radius: 6px; background: #eaf5ee; color: #1f5a42; font-size: 13px; }
-.app-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.app-card { padding: 16px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fff; }
-.app-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.app-head strong { display: block; color: #22302a; }
-.app-head small { display: block; margin-top: 2px; color: #6a7a70; font-size: 12px; }
-.app-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 10px; color: #52645a; font-size: 12.5px; }
-.app-meta a { color: #28664f; }
-.missing { color: #b4552d; }
-.link { border: 0; padding: 0; background: none; color: #28664f; cursor: pointer; font-size: 12.5px; }
-.link:focus-visible { outline: 2px solid #9fbfae; outline-offset: 2px; }
-.app-notes { margin: 10px 0 0; color: #52645a; font-size: 13px; line-height: 1.5; }
-.status-edit { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; margin-top: 12px; }
-.terminal-note { margin: 12px 0 0; color: #7a8a80; font-size: 12.5px; }
-.timeline { list-style: none; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px dashed #dbe3dc; display: grid; gap: 8px; }
+/* 看板：四列在桌面铺满内容区，列本身是浅灰工作台，卡片是白纸面。 */
+.kanban { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.lane { padding: 14px; border-radius: var(--radius); background: var(--soft); min-height: 420px; }
+.lanehead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 2px 3px 14px; }
+.lanehead h2 { font-size: var(--font-size-section); }
+.lanehead p { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.lane-count { color: var(--muted); font-size: 12px; }
+.lane-body { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.lane-empty { margin: 0; padding: 22px 12px; border: 1px dashed var(--control-line); border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; text-align: center; }
+
+/* 卡片：公司/岗位在上，关键日期与固定版本用定义列表读起来像账本条目。 */
+.app-card { padding: 16px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.app-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.app-head h3 { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.app-version { margin-top: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.app-facts { display: grid; gap: 6px; margin: 12px 0 0; }
+.app-facts > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+.app-facts dt { color: var(--muted); font-size: 12px; }
+.app-facts dd { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.app-facts a { color: var(--accent); }
+.app-facts a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.missing { color: var(--warn); }
+.app-notes { margin-top: 10px; color: var(--muted); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.app-links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 12px; }
+.app-links .link { font-size: 12.5px; }
+.app-links .link:hover { color: var(--ink); }
+
+/* 更新入口：下拉 + 备注 + 按钮；窄列时整行堆叠，不做横向滚动。 */
+.status-edit { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--row-line); }
+.status-edit :deep(.el-select), .status-edit :deep(.el-input) { width: 100%; }
+.status-edit :deep(.el-button) { width: 100%; }
+.terminal-note { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--row-line); color: var(--muted); font-size: 12px; }
+
+/* 历史：追加式时间线，点始终在中性结构色上，不用状态色。 */
+.timeline { list-style: none; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--row-line); display: grid; gap: 8px; }
 .timeline li { display: flex; gap: 10px; align-items: flex-start; }
-.dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: #9fbfae; flex: 0 0 auto; }
-.timeline strong { display: block; font-size: 13px; color: #2d3e34; }
-.timeline small { color: #7a8a80; font-size: 12px; }
+.dot { width: 7px; height: 7px; margin-top: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--control-line); }
+.timeline strong { display: block; font-size: 12.5px; font-weight: 600; }
+.timeline small { color: var(--muted); font-size: 12px; }
+
+/* 筛选条：只改变展示；计数在本机数据里算，不请求接口。 */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 11px;
+  border: 1px solid var(--control-line); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--muted); font-size: 13px;
+  transition: background .16s ease, border-color .16s ease;
+}
+.chip:hover { background: var(--soft); }
+.chip strong { color: var(--ink); font-weight: 600; }
+.chip.active { border-color: var(--ink); color: var(--ink); background: var(--soft); }
+
+.notice { margin: 0 0 14px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--state-ok-bg); color: var(--positive); font-size: 13px; }
+.page-alert { margin-bottom: 14px; }
+.empty-lane h2 { font-size: var(--font-size-section); }
+.empty-lane p { margin-top: 8px; color: var(--muted); }
+
+/* 新建投递：页面下方独立面板，字段三列，窄屏降列，不挤占看板宽度。 */
+.create-panel { margin-top: 20px; }
+.create-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 16px; }
+.create-grid .field-wide { grid-column: 1 / -1; }
+.create-grid :deep(.el-select), .create-grid :deep(.el-input) { width: 100%; }
+.create-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 16px; }
+.create-actions .field-hint { flex: 1 1 240px; }
+/* 禁用态仍要可读：Element 默认禁用字色落在浅灰底上对比不足，这里统一改成次要文字色。 */
+.create-actions :deep(.el-button.is-disabled),
+.status-edit :deep(.el-button.is-disabled) { background: var(--soft); border-color: var(--control-line); color: var(--muted); }
+
+/* 统计：与看板同语言的面板，数值用墨色、说明用次要文字。 */
+.stats-panel { margin-top: 20px; }
+.stats-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stats-alert { margin-bottom: 14px; }
+.funnel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 20px; }
+.funnel-step { display: grid; gap: 3px; padding: 12px; border-radius: var(--radius-sm); background: var(--soft); }
+.funnel-step small { color: var(--muted); font-size: 12px; }
+.funnel-step strong { font-size: 22px; font-weight: 600; line-height: 1.2; }
+.funnel-step span { color: var(--muted); font-size: 12px; }
+.stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px; }
+.stats-block h3 { margin-bottom: 10px; }
+.stats-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.stats-list li { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--row-line); font-size: 13px; }
+.stats-list small { color: var(--muted); white-space: nowrap; }
+.stats-note { margin-top: 16px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.stats-error { margin-top: 8px; color: var(--warn); font-size: 12px; }
+
 /* 求职信抽屉：正文用衬线体，让“信”读起来像信，而不是又一块后台表单。 */
-.cover-sub { margin: 0 0 14px; color: #6a7a70; font-size: 12.5px; overflow-wrap: anywhere; }
-.cover-empty { display: grid; justify-items: center; gap: 10px; text-align: center; }
-.cover-empty .hint { max-width: 24em; }
-.cover-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.cover-sub, .prep-sub { margin-bottom: 14px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.cover-empty, .prep-empty { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.cover-empty .field-hint, .prep-empty .field-hint { max-width: 26em; }
+.cover-head, .prep-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
 .cover-body :deep(.el-textarea__inner) { font-family: "Songti SC", "SimSun", Georgia, serif; font-size: 15px; line-height: 1.75; }
-.cover-error { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: #fdecec; color: #8e302d; font-size: 13px; }
-.cover-sources { margin-top: 18px; padding-top: 14px; border-top: 1px dashed #dbe3dc; }
-.cover-sources h3 { margin: 0 0 10px; font-size: 14px; color: #33463b; }
+.cover-error, .prep-error { margin-top: 10px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--state-warn-bg); color: var(--warn); font-size: 13px; }
+.cover-sources { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cover-sources h3 { margin-bottom: 10px; }
 .cover-sources ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .cover-sources li { display: flex; gap: 10px; align-items: flex-start; }
-.cover-index { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; background: #eef6f1; color: #28664f; font-size: 12px; line-height: 22px; text-align: center; }
-.cover-paragraph { margin: 0; color: #3f5147; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
-.cover-sources small { display: block; margin-top: 4px; color: #7a8a80; font-size: 12px; }
-/* 面试准备抽屉：像排练脚本，问题编号串成练习线；需补事实用暖黄标出。 */
-.prep-sub { margin: 0 0 14px; color: #6a7a70; font-size: 12.5px; overflow-wrap: anywhere; }
-.prep-empty { display: grid; justify-items: center; gap: 10px; text-align: center; }
-.prep-empty .hint { max-width: 26em; }
-.prep-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-.prep-note { margin: 0 0 14px; color: #7a8a80; font-size: 12px; line-height: 1.6; }
+.cover-index { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; background: var(--soft); color: var(--muted); font-size: 12px; line-height: 22px; text-align: center; }
+.cover-paragraph { margin: 0; color: var(--ink); font-family: "Songti SC", "SimSun", Georgia, serif; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.cover-sources small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+
+/* 面试准备抽屉：编号串成练习线；需补事实用提醒底色，不只靠颜色。 */
+.prep-note { margin-bottom: 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .prep-questions { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.prep-question { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 14px 14px 14px 10px; border: 1px solid #dbe3dc; border-left: 3px solid #9fbfae; border-radius: 10px; background: #fbfdfb; }
-.prep-question.needs-fact { border-left-color: #d99a4e; background: #fffaf0; }
-.prep-index { width: 24px; height: 24px; border-radius: 50%; background: #eef6f1; color: #28664f; font-size: 12px; line-height: 24px; text-align: center; }
-.prep-question.needs-fact .prep-index { background: #fdf0d9; color: #8a5a1f; }
+.prep-question { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 14px 14px 14px 10px; border: 1px solid var(--line); border-left: 3px solid var(--control-line); border-radius: 8px; background: var(--surface); }
+.prep-question.needs-fact { border-left-color: var(--warn); background: var(--state-warn-bg); }
+.prep-index { width: 24px; height: 24px; border-radius: 50%; background: var(--soft); color: var(--muted); font-size: 12px; line-height: 24px; text-align: center; }
+.prep-question.needs-fact .prep-index { background: var(--surface); color: var(--warn); }
 .prep-body { min-width: 0; display: grid; gap: 8px; }
-.prep-body .field span { font-size: 12px; color: #61746a; }
 .prep-body :deep(.el-textarea__inner) { font-size: 13px; line-height: 1.6; }
 .prep-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .prep-meta :deep(.el-radio-group) { flex-wrap: wrap; }
-.prep-evidence { color: #7a8a80; font-size: 12px; }
-.star { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; padding: 10px; border-radius: 8px; background: #f2f7f3; }
+.prep-evidence { color: var(--muted); font-size: 12px; }
+.star { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; padding: 10px; border-radius: var(--radius-sm); background: var(--soft); }
 .star-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: start; }
-.star dt { color: #28664f; font-size: 12px; font-weight: 600; }
-.star dd { margin: 0; color: #3f5147; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
-.star dd.star-empty { color: #9aa79f; }
+.star dt { color: var(--muted); font-size: 12px; }
+.star dd { margin: 0; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.star dd.star-empty { color: #8d9298; }
 .prep-weaknesses { margin-top: 16px; }
-.prep-error { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: #fdecec; color: #8e302d; font-size: 13px; }
-@media (max-width: 620px) { .star { grid-template-columns: 1fr; } .prep-question { grid-template-columns: 22px minmax(0, 1fr); padding: 12px 10px 12px 8px; } }
-@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
-@media (max-width: 620px) { .page-head { flex-direction: column; } .status-edit { grid-template-columns: 1fr; } .funnel { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stats-grid { grid-template-columns: 1fr; } }
+
+/* 断点：>900 四列；≤900 两列；≤680 单列堆叠，列标题与数量保留。 */
+@media (max-width: 1150px) {
+  .create-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 1024 下四列各约 180px：收紧内边距，状态标签换到标题下一行，长中文标题才不挤成竖排。 */
+  .kanban { gap: 12px; }
+  .lane { padding: 10px; }
+  .app-card { padding: 14px 11px; }
+  .app-head { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .app-facts > div { grid-template-columns: 48px minmax(0, 1fr); gap: 6px; }
+  .app-facts dt { font-size: 11.5px; white-space: nowrap; }
+  .app-links { gap: 4px 10px; }
+}
+@media (max-width: 900px) {
+  .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lane { min-height: 0; }
+  .funnel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stats-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .kanban { grid-template-columns: 1fr; }
+  .create-grid { grid-template-columns: 1fr; }
+  .funnel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .star { grid-template-columns: 1fr; }
+  .prep-question { grid-template-columns: 22px minmax(0, 1fr); padding: 12px 10px 12px 8px; }
+  /* 手机主标题 24px（规范 §3.2）；页面标题区改为上下排列，避免长标题挤压数量标签。 */
+  .page-head { flex-direction: column; align-items: flex-start; }
+  .page-head h1 { font-size: var(--font-size-page-title-mobile); }
+  .page-head .actions { justify-content: flex-start; }
+  .panelhead { flex-direction: column; align-items: flex-start; }
+}
 </style>

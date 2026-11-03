@@ -102,67 +102,116 @@ onMounted(() => { void load() })
   <section class="batch">
     <header class="page-head">
       <div>
-        <p class="kicker">V1.5 · 批量匹配</p>
-        <h1>一次处理多个 JD，再统一用同一份简历匹配</h1>
-        <p class="lede">批量导入只创建岗位草稿；先确认岗位要求，再批量匹配。每行格式：岗位标题 | JD 文本。</p>
+        <h1>批量匹配</h1>
+        <p class="lede">一次粘贴多条 JD 建岗位草稿，再用同一份已确认简历批量生成匹配报告。导入只创建草稿，确认仍需逐条人工完成。</p>
       </div>
     </header>
 
-    <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
-    <el-alert v-if="message" type="success" :closable="false" show-icon :title="message" />
+    <el-alert v-if="error" class="batch-alert" type="error" :closable="false" show-icon :title="error" />
+    <el-alert v-if="message" class="batch-alert" type="success" :closable="false" show-icon :title="message" />
 
     <div class="panels">
-      <section class="panel">
-        <h2>1. 批量导入 JD</h2>
-        <el-input v-model="rawJds" type="textarea" :rows="7" placeholder="后端工程师 | 熟悉 Python 与 FastAPI&#10;数据工程师 | SQL / Python / 数仓" />
-        <el-button type="primary" :loading="importing" @click="importJds">导入岗位草稿</el-button>
+      <section class="panel panel-pad form-panel">
+        <div class="panelhead">
+          <div>
+            <h2>1. 批量导入 JD</h2>
+            <p>每行一条：<code>岗位标题 | JD 文本</code>。导入结果是岗位草稿，不自动确认。</p>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">岗位与 JD</span>
+          <el-input v-model="rawJds" type="textarea" :rows="7" placeholder="后端工程师 | 熟悉 Python 与 FastAPI&#10;数据工程师 | SQL / Python / 数仓" />
+        </label>
+
+        <div class="row panel-actions">
+          <el-button type="primary" :loading="importing" @click="importJds">导入岗位草稿</el-button>
+          <span class="muted">格式不完整时整批拒绝，不会导入一半。</span>
+        </div>
+
         <ul v-if="importResult?.created.length" class="result-list">
-          <li v-for="item in importResult.created" :key="item.job_id"><el-tag size="small" type="success" effect="plain">创建</el-tag> {{ item.title }}</li>
+          <li v-for="item in importResult.created" :key="item.job_id">
+            <el-tag size="small" type="success" effect="plain">创建</el-tag>
+            <span>{{ item.title }}</span>
+          </li>
         </ul>
-        <p v-if="importResult?.failed.length" class="error-line">失败 {{ importResult.failed.length }} 条：{{ importResult.failed.map((x) => x.error).join('、') }}</p>
+        <p v-if="importResult?.failed.length" class="error-line" role="alert">
+          失败 {{ importResult.failed.length }} 条：{{ importResult.failed.map((x) => x.error).join('、') }}
+        </p>
       </section>
 
-      <section class="panel">
-        <h2>2. 批量匹配</h2>
-        <label class="field">简历版本
-          <el-select v-model="resumeVersionId" placeholder="选择 confirmed 简历">
+      <section class="panel panel-pad form-panel">
+        <div class="panelhead">
+          <div>
+            <h2>2. 批量匹配</h2>
+            <p>只有已确认的简历与岗位版本可以参与匹配。</p>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">简历版本</span>
+          <el-select v-model="resumeVersionId" placeholder="选择已确认简历">
             <el-option v-for="item in confirmedResumes" :key="item.id" :label="`${item.resumeTitle} · V${item.number}`" :value="item.id" />
           </el-select>
+          <span v-if="!confirmedResumes.length" class="field-hint">还没有已确认简历；先到「我的简历」确认一个版本。</span>
         </label>
-        <label class="field">岗位版本（最多 10 个）
-          <el-select v-model="selected" multiple collapse-tags placeholder="选择 confirmed 岗位">
+
+        <label class="field">
+          <span class="field-label">岗位版本（最多 10 个）</span>
+          <el-select v-model="selected" multiple collapse-tags placeholder="选择已确认岗位">
             <el-option v-for="item in confirmedJobs" :key="item.id" :label="`${item.jobTitle} · V${item.number}`" :value="item.id" />
           </el-select>
+          <span v-if="!confirmedJobs.length" class="field-hint">还没有已确认岗位；先在「岗位与匹配」确认岗位要求。</span>
         </label>
-        <el-button type="primary" :loading="matching" :disabled="!resumeVersionId || !selected.length" @click="batchMatch">生成匹配报告</el-button>
+
+        <div class="row panel-actions">
+          <el-button type="primary" :loading="matching" :disabled="!resumeVersionId || !selected.length" @click="batchMatch">生成匹配报告</el-button>
+          <span v-if="!resumeVersionId || !selected.length" class="muted">先选一份简历和至少一个岗位版本。</span>
+        </div>
+
         <p class="cost-hint">成本：本页批量匹配使用确定性规则，不调用 Dify，预计 0 次 AI 请求。</p>
-        <label v-if="matchResult?.matches.length" class="field">结果排序
+
+        <label v-if="matchResult?.matches.length" class="field sort-field">
+          <span class="field-label">结果排序</span>
           <el-select v-model="sortMode" size="small">
             <el-option label="输入顺序" value="input" />
             <el-option label="按岗位标题" value="title" />
           </el-select>
         </label>
+
         <ul v-if="sortedMatches.length" class="result-list">
-          <li v-for="item in sortedMatches" :key="item.match_id"><el-tag size="small" type="success" effect="plain">匹配</el-tag> {{ jobTitleById.get(item.job_version_id) || item.match_id }}</li>
+          <li v-for="item in sortedMatches" :key="item.match_id">
+            <el-tag size="small" type="success" effect="plain">匹配</el-tag>
+            <span>{{ jobTitleById.get(item.job_version_id) || item.match_id }}</span>
+          </li>
         </ul>
-        <p v-if="matchResult?.failed.length" class="error-line">失败 {{ matchResult.failed.length }} 条：{{ matchResult.failed.map((x) => x.error).join('、') }}</p>
+        <p v-if="matchResult?.failed.length" class="error-line" role="alert">
+          失败 {{ matchResult.failed.length }} 条：{{ matchResult.failed.map((x) => x.error).join('、') }}
+        </p>
       </section>
     </div>
   </section>
 </template>
 
 <style scoped>
-.batch { max-width: 1080px; }
-.page-head { margin-bottom: 18px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: .14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); color: #1f2d26; }
-.lede { color: #5d6d63; line-height: 1.6; }
-.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
-.panel { display: grid; gap: 12px; padding: 18px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fff; align-content: start; }
-.panel h2 { margin: 0; font-size: 17px; color: #22302a; }
-.field { display: grid; gap: 6px; color: #3f5147; font-size: 13px; font-weight: 600; }
-.result-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; color: #52645a; font-size: 12.5px; word-break: break-all; }
-.error-line { margin: 0; color: #8e302d; font-size: 12.5px; }
-.cost-hint { margin: 0; color: #5d6d63; font-size: 12px; line-height: 1.5; }
-@media (max-width: 760px) { .panels { grid-template-columns: 1fr; } }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.form-panel { display: grid; gap: 14px; align-content: start; }
+.form-panel .panelhead { margin-bottom: 0; }
+.form-panel .panelhead p { max-width: 40ch; }
+.batch-alert { margin-bottom: 14px; }
+.panel-actions { flex-wrap: wrap; gap: 12px; }
+.panel-actions .muted,
+.cost-hint { font-size: 12px; }
+.cost-hint { color: var(--muted); line-height: 1.6; }
+code { padding: 1px 4px; border-radius: 3px; background: var(--soft); font-size: 12px; }
+.result-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.result-list li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.error-line { margin: 0; color: #8e302d; font-size: 12px; overflow-wrap: anywhere; }
+.sort-field { max-width: 220px; }
+/* 禁用按钮仍要读得清；启用条件写在按钮右侧。 */
+:deep(.el-button.is-disabled) { color: var(--muted); background: var(--soft); border-color: transparent; }
+
+@media (max-width: 900px) {
+  .panels { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

@@ -34,6 +34,28 @@ FONT_FAMILIES = {
     "KaiTi": '"KaiTi", "Microsoft YaHei", serif',
 }
 
+# 参考项目 D:\resume-builder 的 A4 页面基准：左右 12mm、上下 10mm 的纸面内边距，
+# 正文 1.62 行高，条目/小标题之间留出呼吸感。只加在 HTML 预览的 screen 媒体：
+# PDF 仍用 @page margin，避免两种输出叠加边距后每页少排内容。
+PREVIEW_SCREEN_CSS = """
+@page { size: A4; margin: 0; }
+@media screen { body { padding: var(--preview-margin, 16mm); } }
+.block { margin-top: 6mm; }
+article { margin-bottom: 4.5mm; }
+h2, .sec-head { margin-top: 5mm; margin-bottom: 2.5mm; }
+li { margin-bottom: 1mm; }
+.row { margin-bottom: .8mm; }
+"""
+
+
+def _preview_screen_style(margin_mm: int) -> str:
+    """屏幕预览用真实页边距：预览与 PDF 同一 margin_mm，避免“预览挤、导出松”。
+
+    参考项目页面留白更接近 16mm（内容区约 178mm），旧实现把屏幕 padding 写死为
+    10mm/12mm，看起来比导出的 PDF 紧凑；这里用 CSS 变量注入，模板与 PDF 保持一致。
+    """
+    return PREVIEW_SCREEN_CSS.replace("var(--preview-margin, 16mm)", f"{margin_mm}mm")
+
 
 def _render_options(options: dict | None) -> tuple[str, int]:
     """把版式参数收敛为 CSS/页边距；非法值回落默认，避免用户输入影响渲染稳定性。"""
@@ -51,22 +73,34 @@ def _render_options(options: dict | None) -> tuple[str, int]:
     # 字体只接受白名单，避免把任意字符串拼进 CSS。
     font_family = FONT_FAMILIES.get(str(options.get("font_family") or ""), FONT_FAMILIES["Microsoft YaHei"])
     try:
-        line_height = float(options.get("line_height", 1.55))
+        line_height = float(options.get("line_height", 1.62))
     except (TypeError, ValueError):
-        line_height = 1.55
+        line_height = 1.62
     line_height = min(1.9, max(1.3, line_height))
     return f"body{{font-family:{font_family}!important;font-size:{font_size}pt;line-height:{line_height}}}", margin_mm
 
 
-def render_html(version: ResumeVersion, template_version: TemplateVersion, options: dict | None = None) -> str:
-    """把 confirmed 版本投影后套用模板；数据由 Jinja 自动转义，防止简历文本注入 HTML。"""
+def render_html(
+    version: ResumeVersion,
+    template_version: TemplateVersion,
+    options: dict | None = None,
+    allow_draft: bool = False,
+    items=None,
+) -> str:
+    """把版本投影后套用模板；数据由 Jinja 自动转义，防止简历文本注入 HTML。
+
+    allow_draft 只为 HTML 预览开放：预览/PDF/DOCX 共用同一投影，但只有预览允许
+    草稿；PDF/DOCX 保持默认 False，避免未确认内容被导出成正式文件。
+    items 是可选条目覆盖：实时预览用它渲染请求体里尚未保存的条目（不落库）。
+    投影里的 layout 决定模块顺序/小标题/配色/分隔线，模板只遍历不自行排序。
+    """
     template = _env.from_string(template_version.html)
-    context = project_resume(version)
+    context = project_resume(version, allow_draft=allow_draft, items=items)
     context["css"] = template_version.css
     html = template.render(**context)
     # options 只覆盖正文字号/页边距；不改模板结构，保证同一模板版本可复现不同版式。
-    options_css, _margin = _render_options(options)
-    html = html.replace("</head>", f"<style>{options_css}</style></head>", 1)
+    options_css, margin_mm = _render_options(options)
+    html = html.replace("</head>", f"<style>{options_css}{_preview_screen_style(margin_mm)}</style></head>", 1)
     if len(html.encode("utf-8")) > MAX_HTML_BYTES:
         raise ValueError("document_too_large")
     return html
@@ -181,15 +215,19 @@ def render_document(db: Session, document: Document) -> Document:
 
 
 def render_preview(db: Session, owner: str, version_id: str, template_version_id: str, options: dict | None = None) -> tuple[bytes, int]:
-    """预览：复用同一模板/投影/渲染器，但不写 documents/files，不产生历史记录。"""
+    """预览：复用同一模板/投影/渲染器，但不写 documents/files，不产生历史记录。
+
+    预览不要求模板版本已发布：2026-11-03 起旧 6 套模板不再出现在模板墙，但历史简历
+    layout 仍引用它们的版本；预览是只读入口，必须让旧简历继续可看。新建文档仍由
+    create_document 拒绝未发布模板。"""
     version = active_resume_version(db, owner, version_id)
     if version.status != "confirmed":
         raise ValueError("confirmed_version_required")
+    # 预览允许显式引用已下架模板：旧简历 layout 还指向旧 6 套，历史内容必须能继续看；
+    # 新建文档仍由 create_document 拒绝未发布模板，模板墙也只会给出 9 套新模板。
     template_version = db.query(TemplateVersion).filter_by(id=template_version_id).first()
     if template_version is None:
         raise ValueError("template_not_found")
-    if not template_version.published:
-        raise ValueError("template_not_published")
     options = options if isinstance(options, dict) else {}
     _css, margin_mm = _render_options(options)
     data, pages, _channel = html_to_pdf(render_html(version, template_version, options), margin_mm)

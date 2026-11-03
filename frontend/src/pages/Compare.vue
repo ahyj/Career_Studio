@@ -13,8 +13,6 @@ import {
   ElOption,
   ElSelect,
   ElSkeleton,
-  ElTable,
-  ElTableColumn,
   ElTag,
 } from 'element-plus'
 import { alignMatchItems, summarizeData, summarizeDiffSide } from './compare'
@@ -65,9 +63,9 @@ type ResumeDiff = {
 
 const HARD_LABELS: Record<string, string> = { passed: '通过', failed: '不通过', unknown: '未知' }
 const STATUS_LABELS: Record<string, string> = {
-  matched: '已匹配',
-  partial: '部分匹配',
-  unknown: '未知',
+  matched: '有证据',
+  partial: '部分证据',
+  unknown: '信息不足',
   missing_evidence: '缺少证据',
 }
 const CATEGORY_LABELS: Record<string, string> = {
@@ -366,7 +364,7 @@ async function submitProfile() {
     if (typeof body?.resume_id !== 'string' || typeof body?.version_id !== 'string') throw new Error('后端未返回简历版本，请稍后重试')
     profileVisible.value = false
     ElMessage.success(`已生成简历草稿（${Number(body.item_count) || 0} 条条目），请在简历页核对后手动确认`)
-    await router.push({ path: '/resumes', query: { resume_id: body.resume_id, version_id: body.version_id } })
+    await router.push({ path: `/resumes/${body.resume_id}`, query: { version_id: body.version_id } })
   } catch (cause) {
     profileSubmitError.value = cause instanceof Error ? cause.message : '生成简历草稿失败'
   } finally {
@@ -378,12 +376,12 @@ async function submitProfile() {
 const metricRows = computed(() => {
   const list = compared.value
   return [
-    { label: '总分', values: list.map((match) => scoreText(match.overall_score)) },
+    { label: '匹配分数', values: list.map((match) => scoreText(match.overall_score)) },
     { label: '加权覆盖率', values: list.map((match) => percent(match.weighted_coverage)) },
     { label: '证据覆盖率', values: list.map((match) => percent(match.evidence_coverage)) },
-    { label: '硬性覆盖', values: list.map((match) => percent(match.required_coverage)) },
+    { label: '硬性要求覆盖', values: list.map((match) => percent(match.required_coverage)) },
     { label: '硬性结论', values: list.map((match) => hardLabel(match.hard_status)) },
-    { label: '未知条数', values: list.map((match) => (match.summary?.unknown_count === undefined ? '—' : `${match.summary.unknown_count} 条`)) },
+    { label: '待补充事实（信息不足）', values: list.map((match) => (match.summary?.unknown_count === undefined ? '—' : `${match.summary.unknown_count} 条`)) },
     { label: '报告时间', values: list.map((match) => formatDate(match.created_at)) },
   ]
 })
@@ -404,9 +402,8 @@ onMounted(load)
   <section class="compare">
     <header class="page-head">
       <div>
-        <p class="kicker">V1.1 · 对比</p>
-        <h1>把几份匹配报告放在一起看</h1>
-        <p class="lede">选 2–3 份报告对比分数、覆盖率与逐条差异；再选两个简历版本看条目级变化。对比只读，不改原报告。</p>
+        <h1>岗位对比</h1>
+        <p class="lede">同一份简历面对不同岗位，差异在分数、覆盖率与逐条状态上。对比只读，不改原报告，也不推算录用概率。</p>
       </div>
       <el-tag v-if="matches.length" effect="plain" round>{{ matches.length }} 份报告</el-tag>
     </header>
@@ -418,13 +415,12 @@ onMounted(load)
     <el-empty v-else-if="state === 'empty'" description="还没有匹配报告；先在“岗位与匹配”生成一份。" />
 
     <template v-else>
-      <section class="panel">
-        <div class="panel-head">
+      <section class="panel panel-pad">
+        <div class="panelhead">
           <div>
-            <p class="kicker">MATCH REPORTS</p>
             <h2>选择报告</h2>
+            <p>勾选 2–3 份报告后生成对照表；已选 {{ selectedIds.length }} / 3。</p>
           </div>
-          <span class="hint">已选 {{ selectedIds.length }} / 3</span>
         </div>
 
         <el-empty v-if="!matches.length" description="还没有匹配报告；先在“岗位与匹配”生成一份。" />
@@ -436,23 +432,23 @@ onMounted(load)
                   <strong>{{ jobVersionShort(report) }}</strong>
                   <small>{{ resumeVersionShort(report) }} · {{ formatDate(report.created_at) }}</small>
                   <span class="report-metrics">
-                    <span><b>{{ scoreText(report.overall_score) }}</b> 分</span>
-                    <span>覆盖 {{ percent(report.weighted_coverage) }}</span>
+                    <span><b class="num">{{ scoreText(report.overall_score) }}</b> 分</span>
+                    <span>加权覆盖 {{ percent(report.weighted_coverage) }}</span>
                     <span>硬性 {{ hardLabel(report.hard_status) }}</span>
-                    <span>未知 {{ report.summary?.unknown_count ?? '—' }}</span>
+                    <span>信息不足 {{ report.summary?.unknown_count ?? '—' }} 条</span>
                   </span>
                 </span>
               </el-checkbox>
               <div class="export-links">
-                <a class="export-link" :href="`/api/matches/${report.id}/export.md`">导出 Markdown</a>
+                <a class="link" :href="`/api/matches/${report.id}/export.md`">导出 Markdown</a>
                 <!-- 服务端生成 PDF，不使用 window.print；后端未就绪时由接口返回错误，前端不重复兜底。 -->
-                <a class="export-link" :href="`/api/matches/${report.id}/export.pdf`" download="match-report.pdf">导出匹配 PDF</a>
+                <a class="link" :href="`/api/matches/${report.id}/export.pdf`" download="match-report.pdf">导出匹配 PDF</a>
               </div>
             </div>
           </el-checkbox-group>
 
           <div class="compare-actions">
-            <p class="hint">勾选 2–3 份报告后生成对比；每份报告的“导出 Markdown”可单独下载。</p>
+            <p class="note">勾选 2–3 份报告后生成对照；每份报告的“导出 Markdown”可单独下载。</p>
             <el-button type="primary" :loading="comparing" :disabled="selectedIds.length < 2 || selectedIds.length > 3" @click="runCompare">对比所选报告</el-button>
           </div>
         </template>
@@ -463,130 +459,160 @@ onMounted(load)
       </el-alert>
       <el-skeleton v-else-if="compareState === 'loading'" :rows="4" animated />
       <template v-else-if="compareState === 'success' && compared.length">
-        <section class="panel result">
-          <div class="panel-head">
+        <section class="panel">
+          <div class="panelhead panel-pad">
             <div>
-              <p class="kicker">METRICS</p>
-              <h2>指标对比</h2>
+              <h2>对照表</h2>
+              <p>数值右对齐；表格只在自身容器内横向滚动。公司、工作地点、薪资未由匹配报告接口提供，本表不显示。</p>
             </div>
             <el-tag effect="plain" round>{{ compared.length }} 份</el-tag>
           </div>
-          <p v-if="compareNote" class="note">{{ compareNote }}</p>
-          <el-table :data="metricRows" size="small" border class="metric-table">
-            <el-table-column prop="label" label="指标" width="130" />
-            <el-table-column v-for="(match, index) in compared" :key="match.id" :label="columnLabel(match)" min-width="170">
-              <template #default="{ row }">{{ row.values[index] }}</template>
-            </el-table-column>
-          </el-table>
-          <div class="profile-entry">
-            <p class="hint">有未知或缺少证据的要求？按报告补全真实经历，生成一份新的简历草稿，再回来重新匹配。</p>
+          <p v-if="compareNote" class="note compare-note">{{ compareNote }}</p>
+
+          <div class="tablewrap">
+            <table class="metric-table">
+              <thead>
+                <tr>
+                  <th scope="col">指标</th>
+                  <th v-for="match in compared" :key="match.id" scope="col" class="num">{{ columnLabel(match) }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in metricRows" :key="row.label">
+                  <th scope="row">{{ row.label }}</th>
+                  <td v-for="(value, index) in row.values" :key="index" class="num">{{ value }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panelhead panel-pad">
+            <div>
+              <h2>依据总结</h2>
+              <p>逐条按要求文本对齐；同一要求在不同报告里状态不同标“有变化”。</p>
+            </div>
+          </div>
+
+          <p v-if="!hasItemDetail" class="note panel-pad">后端未返回逐条结果，只能看上方对照表。</p>
+          <div v-else class="tablewrap">
+            <table class="diff-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-req">要求</th>
+                  <th scope="col" class="col-cat">分类</th>
+                  <th scope="col" class="col-req-flag">硬性</th>
+                  <th v-for="match in compared" :key="match.id" scope="col" class="num">{{ columnLabel(match) }}</th>
+                  <th scope="col" class="col-changed">变化</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in alignedRows" :key="row.requirement_text">
+                  <td class="col-req">{{ row.requirement_text }}</td>
+                  <td class="col-cat muted">{{ categoryLabel(row.category) }}</td>
+                  <td class="col-req-flag muted">{{ row.required ? '是' : '否' }}</td>
+                  <td v-for="(status, index) in row.statuses" :key="index" class="num">
+                    <el-tag v-if="status" :type="statusType(status)" size="small" effect="light">{{ statusLabel(status) }}</el-tag>
+                    <span v-else class="muted">—</span>
+                  </td>
+                  <td class="col-changed">
+                    <el-tag v-if="row.changed" type="warning" size="small" effect="light">有变化</el-tag>
+                    <span v-else class="muted">—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="profile-entry panel-pad">
+            <h3>缺证据或信息不足的要求</h3>
+            <p class="note">按报告补全真实经历，只生成新的简历草稿（不会自动确认）；补充后回到「岗位与匹配」重新生成报告。</p>
             <ul class="profile-reports" aria-label="按报告补全资料">
               <li v-for="match in compared" :key="match.id">
                 <span class="profile-report-label">{{ columnLabel(match) }}</span>
-                <el-button size="small" type="primary" plain @click="openProfile(match)">补全资料</el-button>
+                <el-button size="small" @click="openProfile(match)">补全资料</el-button>
               </li>
             </ul>
-          </div>
-          <div class="ai-summary">
-            <div class="ai-head"><p class="kicker">OPTIONAL · A3</p><el-button size="small" :loading="aiLoading" :disabled="selectedIds.length < 2 || selectedIds.length > 3" @click="runAiSummary">生成 AI 对比摘要</el-button></div>
-            <p v-if="aiError" class="ai-error">{{ aiError }}</p>
-            <template v-if="aiSummary">
-              <p>{{ aiSummary.summary }}</p>
-              <ol v-if="aiSummary.priorities?.length"><li v-for="item in aiSummary.priorities" :key="item.match_id"><strong>{{ item.match_id }}</strong>：{{ item.reason }}</li></ol>
-              <ul v-if="aiSummary.caveats?.length"><li v-for="item in aiSummary.caveats" :key="item">{{ item }}</li></ul>
-            </template>
-          </div>
-        </section>
-
-        <section class="panel result">
-          <div class="panel-head">
-            <div>
-              <p class="kicker">REQUIREMENT DIFF</p>
-              <h2>逐条差异</h2>
+            <div class="ai-summary">
+              <div class="ai-head">
+                <div>
+                  <h3>AI 对比摘要（可选）</h3>
+                  <p class="note">AI 只写摘要，不改变上方任何分数与结论；后端未配置时不可用。</p>
+                </div>
+                <el-button size="small" :loading="aiLoading" :disabled="selectedIds.length < 2 || selectedIds.length > 3" @click="runAiSummary">生成 AI 对比摘要</el-button>
+              </div>
+              <p v-if="aiError" class="ai-error" role="alert">{{ aiError }}</p>
+              <template v-if="aiSummary">
+                <p>{{ aiSummary.summary }}</p>
+                <ol v-if="aiSummary.priorities?.length"><li v-for="item in aiSummary.priorities" :key="item.match_id"><strong>{{ item.match_id }}</strong>：{{ item.reason }}</li></ol>
+                <ul v-if="aiSummary.caveats?.length"><li v-for="item in aiSummary.caveats" :key="item">{{ item }}</li></ul>
+              </template>
             </div>
-            <span class="hint">按要求文本对齐；状态不同标“有变化”</span>
+            <p class="back-entry">
+              <router-link class="link" to="/resumes">返回简历补充真实经历</router-link>
+            </p>
           </div>
-          <p v-if="!hasItemDetail" class="hint">后端未返回逐条结果，只能看上方指标。</p>
-          <el-table v-else :data="alignedRows" size="small" border>
-            <el-table-column prop="requirement_text" label="要求" min-width="220" fixed />
-            <el-table-column label="分类" width="90">
-              <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
-            </el-table-column>
-            <el-table-column label="硬性" width="70">
-              <template #default="{ row }">{{ row.required ? '是' : '否' }}</template>
-            </el-table-column>
-            <el-table-column v-for="(match, index) in compared" :key="match.id" :label="columnLabel(match)" min-width="170">
-              <template #default="{ row }">
-                <el-tag :type="statusType(row.statuses[index])" size="small" effect="light">{{ statusLabel(row.statuses[index]) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="变化" width="90">
-              <template #default="{ row }">
-                <el-tag v-if="row.changed" type="warning" size="small" effect="light">有变化</el-tag>
-                <span v-else>—</span>
-              </template>
-            </el-table-column>
-          </el-table>
         </section>
       </template>
 
-      <section class="panel resume-diff">
-        <div class="panel-head">
+      <section class="panel panel-pad resume-diff">
+        <div class="panelhead">
           <div>
-            <p class="kicker">RESUME DIFF</p>
             <h2>简历版本差异</h2>
+            <p>只比较条目级新增、删除与修改，用来确认改稿到底改了什么。</p>
           </div>
         </div>
 
-        <p v-if="!allResumeVersions.length" class="hint">还没有简历版本，先在“简历”页创建。</p>
+        <p v-if="!allResumeVersions.length" class="note">还没有简历版本，先在“我的简历”页创建。</p>
         <template v-else>
           <div class="diff-picker">
-            <label>
-              旧版本
+            <label class="field">
+              <span class="field-label">旧版本</span>
               <el-select v-model="resumeLeftId" placeholder="选择旧版本" @change="resetResumeDiff">
                 <el-option v-for="version in allResumeVersions" :key="version.id" :label="`${version.resumeTitle} · V${version.number} · ${version.status === 'confirmed' ? '已确认' : '草稿'}`" :value="version.id" />
               </el-select>
             </label>
-            <label>
-              新版本
+            <label class="field">
+              <span class="field-label">新版本</span>
               <el-select v-model="resumeRightId" placeholder="选择新版本" @change="resetResumeDiff">
                 <el-option v-for="version in allResumeVersions" :key="version.id" :label="`${version.resumeTitle} · V${version.number} · ${version.status === 'confirmed' ? '已确认' : '草稿'}`" :value="version.id" />
               </el-select>
             </label>
             <el-button type="primary" :loading="resumeDiffState === 'loading'" :disabled="!resumeLeftId || !resumeRightId || resumeLeftId === resumeRightId" @click="runResumeDiff">查看差异</el-button>
           </div>
-          <p v-if="resumeLeftId && resumeLeftId === resumeRightId" class="hint">请选择两个不同版本。</p>
+          <p v-if="resumeLeftId && resumeLeftId === resumeRightId" class="note">请选择两个不同版本。</p>
 
           <el-alert v-if="resumeDiffState === 'error'" type="error" :closable="false" show-icon :title="resumeDiffError" class="result-error">
             <el-button text type="primary" @click="runResumeDiff">重试</el-button>
           </el-alert>
-          <p v-else-if="resumeDiffState === 'idle'" class="hint">选好两个版本后查看新增、删除与修改的条目。</p>
-          <p v-else-if="resumeDiffState === 'loading'" class="hint">正在计算差异…</p>
+          <p v-else-if="resumeDiffState === 'idle'" class="note">选好两个版本后查看新增、删除与修改的条目。</p>
+          <p v-else-if="resumeDiffState === 'loading'" class="note">正在计算差异…</p>
           <el-empty v-else-if="resumeDiffState === 'success' && resumeDiff && !resumeDiffTotal" description="两个版本没有条目差异。" />
           <div v-else-if="resumeDiffState === 'success' && resumeDiff" class="diff-blocks">
             <section v-if="resumeDiff.added?.length" class="diff-block">
-              <h3>新增 <el-tag size="small" type="success">{{ resumeDiff.added.length }}</el-tag></h3>
+              <h3>新增 <span class="num">{{ resumeDiff.added.length }}</span></h3>
               <ul>
                 <li v-for="item in resumeDiff.added" :key="item.id">
-                  <el-tag size="small">{{ item.item_type }}</el-tag>
+                  <span class="muted">{{ item.item_type }}</span>
                   <pre>{{ summarizeData(item.data) }}</pre>
                 </li>
               </ul>
             </section>
             <section v-if="resumeDiff.removed?.length" class="diff-block">
-              <h3>删除 <el-tag size="small" type="danger">{{ resumeDiff.removed.length }}</el-tag></h3>
+              <h3>删除 <span class="num">{{ resumeDiff.removed.length }}</span></h3>
               <ul>
                 <li v-for="item in resumeDiff.removed" :key="item.id">
-                  <el-tag size="small">{{ item.item_type }}</el-tag>
+                  <span class="muted">{{ item.item_type }}</span>
                   <pre>{{ summarizeData(item.data) }}</pre>
                 </li>
               </ul>
             </section>
             <section v-if="resumeDiff.changed?.length" class="diff-block">
-              <h3>修改 <el-tag size="small" type="warning">{{ resumeDiff.changed.length }}</el-tag></h3>
+              <h3>修改 <span class="num">{{ resumeDiff.changed.length }}</span></h3>
               <ul>
                 <li v-for="item in resumeDiff.changed" :key="item.id">
-                  <el-tag size="small">{{ item.item_type }}</el-tag>
+                  <span class="muted">{{ item.item_type }}</span>
                   <div class="change-grid">
                     <div>
                       <span class="change-label">之前</span>
@@ -618,15 +644,15 @@ onMounted(load)
       </el-alert>
       <el-empty v-else-if="profileState === 'empty'" description="这份报告没有需要补全的条目。" :image-size="72" />
       <template v-else-if="profileState === 'ready'">
-        <p class="profile-note">只生成新的简历草稿，不会自动确认；生成后请在简历页核对事实再手动确认。</p>
+        <p class="note">只生成新的简历草稿，不会自动确认；生成后请在简历页核对事实再手动确认。</p>
         <ul class="profile-questions">
           <li v-for="question in profileQuestions" :key="question.requirement_id" class="profile-question">
             <div class="profile-question-head">
               <span class="profile-requirement">{{ question.requirement_text || '未命名要求' }}</span>
               <el-tag v-if="question.status" :type="statusType(question.status)" size="small" effect="light">{{ statusLabel(question.status) }}</el-tag>
             </div>
-            <label class="profile-field">
-              <span>{{ question.question }}</span>
+            <label class="field">
+              <span class="field-label">{{ question.question }}</span>
               <el-input
                 v-model="profileTexts[question.requirement_id]"
                 type="textarea"
@@ -638,7 +664,7 @@ onMounted(load)
           </li>
         </ul>
         <p v-if="profileSubmitError" class="profile-error" role="alert">{{ profileSubmitError }}</p>
-        <p class="hint" role="status">已填写 {{ profileAnswers.length }} / {{ profileQuestions.length }} 条；至少一条非空才能生成。</p>
+        <p class="note" role="status">已填写 {{ profileAnswers.length }} / {{ profileQuestions.length }} 条；至少一条非空才能生成。</p>
       </template>
       <template #footer>
         <el-button @click="profileVisible = false">取消</el-button>
@@ -649,69 +675,95 @@ onMounted(load)
 </template>
 
 <style scoped>
-.compare { max-width: 1180px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; max-width: 20em; }
-.lede { margin: 10px 0 0; color: #5d6d63; max-width: 48em; line-height: 1.6; }
-.panel { margin-bottom: 18px; padding: 20px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fbfdfb; }
-.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.panel-head h2 { margin: 0; font-size: 18px; color: #22302a; }
-.hint { margin: 0; color: #7a8a80; font-size: 12.5px; line-height: 1.5; }
-.report-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.report-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 14px; border: 1px solid #dbe3dc; border-radius: 8px; background: #fff; }
-.report-card.selected { border-color: #28664f; box-shadow: inset 3px 0 0 #28664f; }
-.report-check { display: flex; align-items: flex-start; width: 100%; height: auto; white-space: normal; }
-.report-check :deep(.el-checkbox__input) { margin-top: 2px; }
-.report-check :deep(.el-checkbox__label) { display: block; width: 100%; padding-left: 10px; white-space: normal; line-height: 1.5; }
-.report-main { display: grid; gap: 4px; min-width: 0; }
-.report-main strong { color: #22302a; overflow-wrap: anywhere; }
-.report-main small { color: #6a7a70; font-size: 12px; }
-.report-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #52645a; font-size: 12px; }
-.report-metrics b { color: #28664f; font-size: 15px; font-variant-numeric: tabular-nums; }
-.export-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; }
-.export-link { color: #28664f; font-size: 12.5px; white-space: nowrap; }
-.export-link:focus-visible { outline: 3px solid #9fbfae; outline-offset: 2px; }
-.compare-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
-.ai-summary { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e7ede8; color: #40564a; font-size: 13px; line-height: 1.6; }
-.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ai-error { color: #8e302d; margin: 8px 0 0; }
-.result-error { margin-bottom: 18px; }
-.note { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eef6f1; color: #1f5a42; font-size: 12.5px; line-height: 1.5; }
-.metric-table { width: 100%; }
-.diff-picker { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.diff-picker label { display: grid; gap: 6px; min-width: 220px; color: #3f5147; font-size: 13px; font-weight: 600; }
-.diff-blocks { display: grid; gap: 16px; margin-top: 16px; }
-.diff-block h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 15px; color: #22302a; }
-.diff-block ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.diff-block li { padding: 10px 12px; border: 1px solid #e1e8e2; border-radius: 6px; background: #fff; }
-.diff-block pre { margin: 8px 0 0; padding: 8px; border-radius: 4px; background: #f4f7f3; color: #3f5147; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.change-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
-.change-label { color: #7a8a80; font-size: 11.5px; }
-/* 补全资料：入口跟着指标表走，每个报告一行；窄屏整行按钮更好点。 */
-.profile-entry { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e7ede8; }
-.profile-reports { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
-.profile-reports li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #dbe3dc; border-radius: 8px; background: #fff; }
-.profile-report-label { color: #3f5147; font-size: 12.5px; overflow-wrap: anywhere; }
-.profile-note { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eef6f1; color: #1f5a42; font-size: 12.5px; line-height: 1.5; }
-/* 问题多时弹窗内部滚动，避免把页面撑高；移动端取消高度限制。 */
-.profile-questions { display: grid; gap: 12px; max-height: 56vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
-.profile-question { display: grid; gap: 6px; padding: 12px; border: 1px solid #e1e8e2; border-radius: 8px; background: #fbfdfb; }
-.profile-question-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.profile-requirement { color: #22302a; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
-.profile-field { display: grid; gap: 6px; color: #3f5147; font-size: 13px; }
-.profile-error { margin: 10px 0 0; color: #8e302d; font-size: 12.5px; }
-@media (max-width: 900px) {
-  .report-list { grid-template-columns: 1fr; }
-  .change-grid { grid-template-columns: 1fr; }
+/* 页面根节点不加 max-width：内容区宽度由外壳控制（契约 §2）。 */
+.compare > .panel,
+.compare .result-error { margin-bottom: 20px; }
+
+/* 报告选择卡：中性选中态，不用旧绿系高亮。 */
+.report-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.report-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px;
+  padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface);
 }
-@media (max-width: 620px) {
-  .page-head { flex-direction: column; }
-  .report-card { grid-template-columns: 1fr; }
-  .export-links { justify-content: flex-start; }
+.report-card.selected { border-color: var(--ink); background: var(--soft); }
+.report-check { display: flex; align-items: flex-start; width: 100%; height: auto; white-space: normal; }
+.report-check :deep(.el-checkbox__input) { margin-top: 3px; }
+.report-check :deep(.el-checkbox__label) { display: block; width: 100%; padding-left: 10px; white-space: normal; line-height: 1.55; }
+.report-main { display: grid; gap: 4px; min-width: 0; }
+.report-main strong { overflow-wrap: anywhere; }
+.report-main small { color: var(--muted); font-size: 12px; }
+.report-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; }
+.report-metrics b { color: var(--ink); font-size: 15px; font-weight: 600; }
+.export-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; font-size: 12px; }
+.compare-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
+.compare-actions .note { max-width: 56ch; }
+
+/* 表格：容器内横向滚动，数值列右对齐，行头用弱化的次级文字。 */
+.tablewrap { overflow-x: auto; border-top: 1px solid var(--line); }
+.metric-table, .diff-table { min-width: 620px; }
+/* 指标表一行一指标，不需要身份行那么高；压到 46px 才能一眼看完七行。 */
+.metric-table td { height: 46px; }
+.diff-table td { height: 54px; }
+.metric-table tbody th, .diff-table tbody th { border-top: 1px solid var(--row-line); color: var(--ink); font-size: 13px; font-weight: 400; text-align: left; height: 46px; }
+.metric-table th, .metric-table td { padding: 0 24px; }
+.metric-table thead th { white-space: nowrap; }
+.diff-table th, .diff-table td { padding: 0 16px; }
+.diff-table thead th.num, .diff-table td.num { text-align: right; }
+.diff-table .col-req { min-width: 220px; text-align: left; }
+.diff-table .col-cat, .diff-table .col-req-flag { width: 88px; text-align: left; }
+.diff-table .col-changed { width: 92px; }
+.metric-table td, .metric-table th.num { font-variant-numeric: tabular-nums; }
+
+.note { color: var(--muted); font-size: 13px; line-height: 1.6; }
+/* 禁用按钮仍要能读清标签（全局 disabled 文字过浅），并在旁边给出启用条件。 */
+:deep(.el-button.is-disabled) { color: var(--muted); background: var(--soft); border-color: transparent; }
+.back-entry .link { color: var(--accent); }
+.compare-note { padding: 0 24px 16px; }
+.profile-entry { border-top: 1px solid var(--line); }
+.profile-entry h3 { margin-bottom: 6px; }
+.profile-entry .note { margin-bottom: 12px; }
+.profile-reports { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; padding: 0; list-style: none; }
+.profile-reports li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.profile-report-label { font-size: 13px; overflow-wrap: anywhere; }
+.ai-summary { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; }
+.ai-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
+.ai-head h3 { margin-bottom: 4px; }
+.ai-summary ol, .ai-summary ul { margin: 10px 0 0; padding-left: 20px; }
+.ai-error { color: #8e302d; margin-top: 8px; }
+.back-entry { margin-top: 18px; }
+.result-error { margin-bottom: 20px; }
+.diff-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.diff-picker .field { min-width: 220px; }
+.diff-blocks { display: grid; gap: 16px; margin-top: 18px; }
+.diff-block h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.diff-block ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.diff-block li { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.diff-block pre {
+  margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--soft); font-size: 12px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.change-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.change-label { color: var(--muted); font-size: 12px; }
+.profile-questions { display: grid; gap: 12px; max-height: 56vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.profile-question { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.profile-question-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.profile-requirement { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.profile-error { margin-top: 10px; color: #8e302d; font-size: 13px; }
+
+@media (max-width: 900px) {
+  .report-list { grid-template-columns: minmax(0, 1fr); }
+  .change-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 680px) {
   .compare-actions { flex-direction: column; align-items: stretch; }
-  .diff-picker label { min-width: 0; width: 100%; }
+  .report-card { grid-template-columns: minmax(0, 1fr); }
+  .export-links { justify-content: flex-start; }
+  .diff-picker .field { min-width: 0; width: 100%; }
   .profile-reports li { width: 100%; justify-content: space-between; }
   .profile-questions { max-height: none; }
+  .ai-head { flex-direction: column; }
 }
 </style>

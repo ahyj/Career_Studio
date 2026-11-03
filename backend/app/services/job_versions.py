@@ -18,6 +18,8 @@ def _summary(version: JobVersion) -> dict:
         "status": version.status,
         "title": version.title,
         "jd_text": version.jd_text,
+        # JD 图片随版本保存：切换/新建版本后编辑区还能还原图片，否则图片只在当前内存里。
+        "jd_image": version.jd_image,
         "requirements_count": len(version.requirements),
         "created_at": version.created_at,
         "confirmed_at": version.confirmed_at,
@@ -65,7 +67,7 @@ def create_version(db: Session, owner: str, job_id: str, from_version_id: str) -
     if db.query(JobVersion).filter_by(job_id=job.id, owner_id=owner, status="draft").first():
         raise ValueError("job_version_draft_exists")
     next_number = max((version.number for version in job.versions), default=0) + 1
-    version = JobVersion(owner_id=owner, job_id=job.id, number=next_number, status="draft", title=source.title, jd_text=source.jd_text)
+    version = JobVersion(owner_id=owner, job_id=job.id, number=next_number, status="draft", title=source.title, jd_text=source.jd_text, jd_image=source.jd_image)
     for requirement in source.requirements:
         version.requirements.append(JobRequirement(
             owner_id=owner,

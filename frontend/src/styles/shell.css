@@ -1,0 +1,268 @@
+/**
+ * 应用外壳：固定侧栏、顶部路径栏、移动端顶栏与抽屉导航（设计规范 §4、§7）。
+ *
+ * 用 CSS 变量控制侧栏宽度与内容留白，断点只改变量值 + 收起侧栏，避免每个页面
+ * 各自写一套响应式；页面只负责自己的内部栅格。
+ */
+.app-shell { min-height: 100vh; }
+
+/* ===== 侧栏 ===== */
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  width: var(--sidebar-width);
+  padding: 30px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 折叠按钮：桌面侧栏专用；折叠后只留图标列，按钮仍可见以便展开。 */
+.sidebar-toggle {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sidebar-toggle:hover {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.sidebar-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  color: var(--ink);
+}
+.brand svg {
+  width: 27px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+/* 工作空间卡片：说明当前身份范围，不做成彩色 KPI。 */
+.workspace-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 26px 4px 24px;
+  padding: 11px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.workspace-card strong { display: block; font-size: 13px; font-weight: 600; }
+.workspace-card small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--soft);
+  font-size: 12px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.avatar.small { width: 26px; height: 26px; }
+
+.nav-label { padding: 0 12px; margin: 17px 0 8px; color: var(--muted); font-size: 12px; }
+.nav { display: flex; flex-direction: column; gap: 4px; }
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  color: #555b61;
+  transition: background .16s ease;
+}
+.nav-link:hover { background: var(--soft); }
+.nav-link.active { background: var(--line); color: var(--ink); font-weight: 600; }
+/* 统一描边图标：18px、1.6px 描边，颜色跟随文字，不用彩色底座。 */
+.nav-icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+.nav-count {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.side-bottom { margin-top: auto; padding-top: 24px; border-top: 1px solid var(--line); }
+.privacy-link {
+  display: block;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.privacy-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+.account-text { display: grid; min-width: 0; }
+.account-text strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.account-text small { color: var(--muted); font-size: 12px; }
+.sign-out { margin-left: auto; font-size: 12px; }
+
+/* ===== 主内容（顶部路径栏已移除，内容直接铺满页面） ===== */
+.workspace-main {
+  margin-left: var(--sidebar-width);
+  padding: 24px var(--content-padding) 36px;
+  min-height: 100vh;
+}
+.page-main { padding-top: 0; }
+
+/* ===== 侧栏折叠：只留图标 ===== */
+.app-shell.sidebar-collapsed .sidebar {
+  width: var(--sidebar-width-collapsed);
+  padding: 30px 10px 20px;
+}
+.app-shell.sidebar-collapsed .workspace-main {
+  margin-left: var(--sidebar-width-collapsed);
+}
+/* 折叠只缩内容、不改变纵向位置：品牌/工作空间卡/分组标题保留原高度，导航图标仍对齐。 */
+.app-shell.sidebar-collapsed .sidebar-head {
+  justify-content: flex-end;
+  min-height: 30px;
+}
+.app-shell.sidebar-collapsed .brand {
+  display: none;
+}
+.app-shell.sidebar-collapsed .workspace-card {
+  visibility: hidden;
+  height: 52px;
+  overflow: hidden;
+}
+.app-shell.sidebar-collapsed .nav-label {
+  visibility: hidden;
+}
+.app-shell.sidebar-collapsed .nav-text,
+.app-shell.sidebar-collapsed .account-text,
+.app-shell.sidebar-collapsed .sign-out {
+  display: none;
+}
+.app-shell.sidebar-collapsed .privacy-link {
+  visibility: hidden;
+}
+.app-shell.sidebar-collapsed .nav-link {
+  position: relative;
+  justify-content: center;
+  padding: 10px;
+}
+.app-shell.sidebar-collapsed .side-bottom {
+  margin-top: 0;
+  padding-top: 16px;
+}
+
+/* 折叠时工具区紧跟主线，只留一条分割线；不再用 auto margin 撑出大块空白。 */
+.app-shell.sidebar-collapsed .side-bottom .nav-label {
+  display: none;
+}
+.app-shell.sidebar-collapsed .account {
+  justify-content: center;
+  padding: 10px 0;
+}
+.app-shell.sidebar-collapsed .nav-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  margin: 0;
+}
+
+/* 认证页：登录/注册自带整屏版式，不套工作区外壳。 */
+.auth-main { padding: 0; }
+
+/* ===== 移动端顶栏与抽屉 ===== */
+.mobilebar { display: none; }
+.drawer-inner { padding: 12px 6px 24px; }
+.drawer-inner .account { margin-top: 16px; }
+
+/* ===== 断点：只改外壳变量与显隐 ===== */
+@media (min-width: 1600px) {
+  .workspace-main { padding-left: var(--content-padding-wide); padding-right: var(--content-padding-wide); }
+}
+
+@media (max-width: 1150px) {
+  .sidebar { width: var(--sidebar-width-compact); padding-left: 12px; padding-right: 12px; }
+  .workspace-card { margin: 20px 2px 20px; }
+  .workspace-main { margin-left: var(--sidebar-width-compact); padding-left: var(--content-padding-compact); padding-right: var(--content-padding-compact); }
+}
+
+@media (max-width: 680px) {
+  .sidebar { display: none; }
+  .mobilebar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--mobilebar-height);
+    padding: 0 16px;
+    background: var(--ground);
+    border-bottom: 1px solid var(--line);
+  }
+  .mobilebar .brand { font-size: 16px; padding: 0; }
+  .mobilebar .brand svg { width: 24px; height: 27px; }
+  .menu-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+  .workspace-main { margin-left: 0; padding: 16px var(--content-padding-mobile) 24px; }
+  .app-shell.sidebar-collapsed .workspace-main { margin-left: 0; }
+}

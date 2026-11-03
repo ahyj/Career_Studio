@@ -94,15 +94,17 @@ def test_preview_and_confirmed_preview():
     assert client.post(f"/api/resume-versions/{v['id']}/confirm").status_code==200
 
 def test_preview_escapes_user_content_before_and_after_confirm():
-    """场景：标题与条目正文含脚本/标签注入；预期 draft 与 confirmed 预览都 200，且只输出转义文本。
+    """场景：姓名/标题/项目要点含脚本/标签注入；预期 draft 与 confirmed 预览都 200，且只输出转义文本。
 
-    预览 URL 可被直接打开，不能假设外层有 iframe sandbox；因此断言重点是
-    “原始标签与可执行片段不出现、转义实体出现”，中文必须原样保留。
+    预览 URL 可被直接打开，不能假设外层有 iframe sandbox；预览已改为模板 HTML
+    渲染（Jinja 自动转义），所以断言重点是“原始标签与可执行片段不出现、转义实体
+    出现”，中文必须原样保留。载荷放在模板真正会渲染的字段里（姓名/求职意向/
+    项目要点），否则转义逻辑没有被覆盖到。
     """
-    resume=client.post("/api/resumes",json={"title":"面试<b>简历</b>"}).json(); version=resume["versions"][0]
+    resume=client.post("/api/resumes",json={"title":"转义预览"}).json(); version=resume["versions"][0]
     saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
-        {"item_type":"basics","data":{"text":"<script>alert(1)</script>","note":"中文正文保留"},"position":0,"visible":True},
-        {"item_type":"project","data":{"text":"\"><img src=x onerror=alert(1)> 中文项目"},"position":1,"visible":True},
+        {"item_type":"basics","data":{"name":"<script>alert(1)</script>","title":"求职<b>简历</b>","city":"中文正文保留"},"position":0,"visible":True},
+        {"item_type":"project","data":{"name":"项目","bullets":["\"><img src=x onerror=alert(1)> 中文项目"]},"position":1,"visible":True},
     ]})
     assert saved.status_code==200
     # draft 允许预览是现有行为，止血不能顺手收紧它。
@@ -111,17 +113,18 @@ def test_preview_escapes_user_content_before_and_after_confirm():
     assert client.post(f"/api/resume-versions/{version['id']}/confirm").status_code==200
     confirmed=client.get(f"/api/resume-versions/{version['id']}/preview")
     assert confirmed.status_code==200
+    assert confirmed.headers["content-type"].startswith("text/html")
     for response in (draft,confirmed):
         body=response.text
         # 原始标签整体不出现：<script> 与 <img 一旦原样输出就会在预览端点执行/加载。
         assert "<script>" not in body and "<img" not in body
         # 可执行属性片段被 > 的转义切断，不能再闭合标签。
         assert "onerror=alert(1)>" not in body
-        # 转义形式必须存在，证明确实走了 html.escape 而不是把内容整段删掉。
+        # 转义形式必须存在，证明确实走了模板自动转义而不是把内容整段删掉。
         assert "&lt;script&gt;" in body and "&gt;" in body
-        # quote=True 的证据：项目正文开头的双引号被转成实体，无法闭合属性。
-        assert "&quot;&gt;&lt;img" in body
-        # 标题里的 <b> 同样被转义；中文不能被转义破坏。
+        # 引号也被转义：项目正文开头的双引号无法闭合属性。
+        assert "&#34;&gt;&lt;img" in body
+        # 求职意向里的 <b> 同样被转义；中文不能被转义破坏。
         assert "&lt;b&gt;简历&lt;/b&gt;" in body
         assert "中文正文保留" in body and "中文项目" in body
 def test_task_claim_sets_lease_and_cancel():

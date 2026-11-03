@@ -1,8 +1,8 @@
 """V1.1 第三套模板（技术紧凑版）：迁移种子、列表接口、渲染结构与回滚。
 
 为什么单独一个文件：模板是全局内置数据，不属于某个 owner；这里锁定
-“0014 升级后 /api/templates 返回第三套”“模板 HTML 只用本地资源”两个契约，
-并在独立临时 SQLite 上验证 0014 的 downgrade/upgrade 可往返。
+“技术紧凑版存在”“/api/templates 里它取最新 v2”“模板 HTML 只用本地资源”
+三个契约，并在独立临时 SQLite 上验证迁移的 downgrade/upgrade 可往返。
 """
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from app.services.render import render_html
 client = TestClient(app)
 COMPACT_TEMPLATE_ID = "00000000-0000-4000-8000-000000000003"
 COMPACT_VERSION_ID = "00000000-0000-4000-8000-000000000013"
+COMPACT_V2_VERSION_ID = "00000000-0000-4000-8000-000000000023"
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -41,21 +42,24 @@ def _confirmed_version() -> dict:
 
 
 def test_templates_api_returns_third_compact_template():
-    """场景：临时库 upgrade head 后请求 /api/templates；预期第三套排在末尾且已发布。"""
+    """场景：0021 迁移后请求 /api/templates；预期参考项目 9 套里包含「紧凑实用」v1。"""
     response = client.get("/api/templates")
     assert response.status_code == 200
     rows = response.json()
 
-    assert len(rows) == 3
-    # created_at 固定晚于前两套，追加模板必须排在末尾，默认模板（第一条）不变。
-    assert rows[-1]["version_id"] == COMPACT_VERSION_ID
-    assert {row["layout"] for row in rows[:2]} == {"single_column", "two_column"}
-
-    compact = rows[-1]
-    assert compact["template_id"] == COMPACT_TEMPLATE_ID
-    assert compact["name"] == "技术紧凑版"
+    assert len(rows) == 9
+    # 参考项目顺序：bizblue/open/titlebg/titlebglight/clean/classic/modern/elegant/compact。
+    compact = rows[8]
+    assert compact["version_id"] == "00000000-0000-4000-8000-000000000035"
+    assert compact["template_id"] == "00000000-0000-4000-8000-000000000015"
+    assert compact["name"] == "紧凑实用"
     assert compact["layout"] == "compact"
+    assert compact["number"] == 1
     assert compact["description"]
+    # 旧 0014 的「技术紧凑版」行仍保留在库里，历史文档能用它复现原版式。
+    with SessionLocal() as session:
+        legacy = session.get(TemplateVersion, COMPACT_VERSION_ID)
+        assert legacy.number == 1 and not legacy.published
 
 
 def test_compact_template_renders_structure_without_external_resources():

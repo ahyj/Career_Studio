@@ -164,11 +164,10 @@ async function generateDraft() {
     const warnings = Array.isArray(body?.warnings) ? body.warnings.length : 0
     ElMessage.success(warnings ? `草稿已生成，共 ${itemCount} 条；有 ${warnings} 处需核对` : `草稿已生成，共 ${itemCount} 条`)
     dialogVisible.value = false
-    // 简历页已支持 resume_id/version_id 查询参数；带上版本直接打开新草稿，省去用户再选版本。
+    // 编辑页是 /resumes/{id}；带上版本直接打开新草稿，省去用户再选版本。
     await router.push({
-      path: '/resumes',
+      path: `/resumes/${resumeId}`,
       query: {
-        resume_id: resumeId,
         ...(typeof body?.version_id === 'string' ? { version_id: body.version_id } : {}),
       },
     })
@@ -224,14 +223,24 @@ function formatDate(value: string) {
   return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-function textType(status: string) {
-  if (status === 'succeeded') return 'success'
-  if (status === 'failed') return 'danger'
-  return 'info'
+/** 文件类型只看扩展名与 MIME，纯展示标签；上传校验仍在后端。 */
+function typeLabel(row: FileRow) {
+  const name = row.filename.toLowerCase()
+  if (name.endsWith('.pdf') || row.mime_type === 'application/pdf') return 'PDF'
+  if (name.endsWith('.docx') || row.mime_type.includes('wordprocessingml')) return 'Word'
+  if (name.endsWith('.md') || row.mime_type.includes('markdown')) return 'Markdown'
+  return '其他'
 }
 
 function textLabel(status: string) {
   return { succeeded: '已提取', failed: '提取失败', pending: '待提取' }[status] || status
+}
+
+/** 提取状态标签：文字表达状态，颜色只做辅助（ok/warn/中性）。 */
+function textPill(status: string) {
+  if (status === 'succeeded') return 'pill ok'
+  if (status === 'failed') return 'pill warn'
+  return 'pill'
 }
 
 function kindLabel(kind: string) {
@@ -259,49 +268,72 @@ onMounted(() => {
   <section class="library">
     <header class="page-head">
       <div>
-        <p class="kicker">资料库</p>
-        <h1>把原始材料放进来，提取成可引用的事实</h1>
-        <p class="lede">支持 Markdown / DOCX / PDF；上传后本地提取文本，扫描 PDF 可走 OCR，原文件保存在本机存储，不发送给 AI。</p>
+        <h1>资料库</h1>
+        <p class="lede">保留原始材料，把可核对的经历整理进简历。上传后在本机提取文本，扫描 PDF 可走 OCR；原文件不发送给 AI。</p>
       </div>
-      <el-tag v-if="files.length" effect="plain" round>{{ files.length }} 个文件</el-tag>
+      <div class="actions">
+        <span v-if="files.length" class="pill">{{ files.length }} 个文件</span>
+      </div>
     </header>
 
-    <section class="upload-panel">
-      <div>
-        <strong>上传材料</strong>
-        <p>单个文件 ≤ 10 MB；扩展名、MIME 与文件结构都会校验。</p>
+    <!-- 材料添加区：类型与限制写在按钮上方，用户不用猜能传什么。 -->
+    <section class="panel panel-pad upload-panel" aria-labelledby="upload-heading">
+      <div class="upload-copy">
+        <h2 id="upload-heading">添加材料</h2>
+        <p>支持 PDF、Word（.docx）与 Markdown（.md），单个文件 ≤ 10 MB。扩展名、MIME 与文件结构都会校验；提取失败的原文仍保留在列表中。</p>
       </div>
-      <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf" @change="onPick" />
       <div class="upload-actions">
-        <el-button :disabled="!tasks.length" @click="taskDrawer = true">任务记录</el-button>
+        <input ref="input" class="hidden-input" type="file" accept=".md,.docx,.pdf" @change="onPick" />
+        <el-button :disabled="!tasks.length" :title="tasks.length ? '' : '上传并提取后才会产生任务记录'" @click="taskDrawer = true">任务记录</el-button>
         <el-button type="primary" :loading="uploading" @click="input?.click()">选择文件</el-button>
       </div>
     </section>
 
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
+    <!-- 加载失败的说明留在列表内，这里只显示上传/删除等操作错误，避免同一句话出现两次。 -->
+    <el-alert v-if="error && state !== 'error'" type="error" :closable="false" show-icon :title="error" class="page-alert" />
 
-    <el-skeleton v-if="state === 'loading'" :rows="5" animated />
-    <el-empty v-else-if="state === 'empty'" description="还没有上传材料。">
-      <el-button type="primary" @click="input?.click()">上传第一个文件</el-button>
-    </el-empty>
+    <section class="panel list-panel">
+      <div class="panel-pad">
+        <div class="panelhead">
+          <div>
+            <h2>全部材料</h2>
+            <p v-if="files.length">按上传时间排列；提取状态来自本地任务，不展示文件正文。</p>
+          </div>
+        </div>
 
-    <ul v-else class="file-list">
-      <li v-for="row in files" :key="row.id" class="file-row">
-        <span class="file-mark" :class="row.text_status" aria-hidden="true" />
-        <div class="file-main">
-          <strong>{{ row.filename }}</strong>
-          <small>{{ row.mime_type }} · {{ formatSize(row.size) }} · {{ formatDate(row.created_at) }}</small>
+        <el-skeleton v-if="state === 'loading'" :rows="5" animated />
+        <div v-else-if="state === 'error'" class="state-error" role="alert">
+          <p class="state-error-title">资料列表暂时无法读取</p>
+          <p class="note">{{ error }}</p>
+          <el-button @click="load">重新加载</el-button>
         </div>
-        <el-tag :type="textType(row.text_status)" effect="plain" size="small">{{ textLabel(row.text_status) }}</el-tag>
-        <div class="file-actions">
-          <el-button v-if="row.filename.toLowerCase().endsWith('.pdf')" size="small" type="primary" plain @click="startOcr(row)">OCR 识别</el-button>
-          <el-button v-if="row.filename.toLowerCase().endsWith('.pdf')" size="small" @click="viewText(row, 'ocr')">OCR 文本</el-button>
-          <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
-          <el-button size="small" type="danger" plain @click="removeFile(row)">删除</el-button>
+        <div v-else-if="state === 'empty'" class="empty">
+          <h2>还没有材料</h2>
+          <p>从一份已有简历、项目记录或岗位要求开始；提取后的文本可以引用到简历里。</p>
+          <el-button type="primary" @click="input?.click()">上传第一个文件</el-button>
         </div>
-      </li>
-    </ul>
+
+        <ul v-else class="file-list">
+          <li v-for="row in files" :key="row.id" class="file-row">
+            <div class="file-main">
+              <strong>{{ row.filename }}</strong>
+              <small>{{ formatDate(row.created_at) }} · {{ formatSize(row.size) }}</small>
+            </div>
+            <div class="file-flags">
+              <span class="file-type">{{ typeLabel(row) }}</span>
+              <span :class="textPill(row.text_status)">{{ textLabel(row.text_status) }}</span>
+            </div>
+            <div class="file-actions">
+              <el-button v-if="row.filename.toLowerCase().endsWith('.pdf')" size="small" type="primary" plain @click="startOcr(row)">OCR 识别</el-button>
+              <el-button v-if="row.filename.toLowerCase().endsWith('.pdf')" size="small" @click="viewText(row, 'ocr')">OCR 文本</el-button>
+              <el-button size="small" :disabled="row.text_status === 'failed'" @click="viewText(row)">查看文本</el-button>
+              <el-button size="small" type="danger" plain @click="removeFile(row)">删除</el-button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(760px, 92vw)">
       <el-skeleton v-if="dialogLoading" :rows="6" animated />
@@ -344,34 +376,60 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.library { max-width: 980px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; }
-.lede { margin: 10px 0 0; color: #5d6d63; max-width: 46em; line-height: 1.6; }
-.upload-panel { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; border: 1px dashed #b9cbc0; border-radius: 10px; background: #f7fbf8; margin-bottom: 16px; }
-.upload-panel strong { color: #22302a; }
-.upload-panel p { margin: 4px 0 0; color: #7a8a80; font-size: 12.5px; }
+/* 添加材料：虚线区仍是“投放”的隐喻，但不再用绿色底，改成浅灰工作台。 */
+.upload-panel { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 16px; border-style: dashed; background: var(--surface); }
+.upload-copy h2 { font-size: var(--font-size-section); }
+.upload-copy p { margin-top: 8px; color: var(--muted); font-size: 13px; max-width: 68ch; }
+.upload-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 禁用态仍要可读：Element 默认禁用字色对比不足，这里改成次要文字色。 */
+.upload-actions :deep(.el-button.is-disabled) { background: var(--soft); border-color: var(--control-line); color: var(--muted); }
 .hidden-input { display: none; }
-.upload-actions { display: flex; gap: 10px; }
-.drawer-hint { margin: 0 0 12px; color: #7a8a80; font-size: 12.5px; line-height: 1.6; }
+
+.notice { margin: 0 0 14px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--state-ok-bg); color: var(--positive); font-size: 13px; }
+.page-alert { margin-bottom: 14px; }
+
+/* 列表：文件名占主列，类型与提取状态一组，操作用次按钮；窄屏只换行，不横向滚动。 */
+.file-list { list-style: none; margin: 0; padding: 0; }
+.file-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 168px auto;
+  align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--row-line);
+}
+.file-main { display: grid; gap: 3px; min-width: 0; }
+.file-main strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-main small { color: var(--muted); font-size: 12px; }
+.file-flags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.file-type { color: var(--muted); font-size: 12px; min-width: 44px; }
+.file-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+.state-error { display: grid; gap: 8px; justify-items: start; padding: 20px; border-radius: var(--radius-sm); background: var(--soft); }
+.state-error-title { font-weight: 600; }
+.drawer-hint { margin-bottom: 12px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 .task-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.task-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #e4eae5; border-radius: 8px; }
-.task-list strong { display: block; font-size: 13px; color: #22302a; }
-.task-list small { color: #7a8a80; font-size: 12px; }
-.notice { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: #eaf5ee; color: #1f5a42; font-size: 13px; }
-.file-list { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid #dbe3dc; }
-.file-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid #e4eae5; }
-.file-mark { width: 8px; height: 8px; border-radius: 50%; background: #a7b5ab; }
-.file-mark.succeeded { background: #2f7d5b; }
-.file-mark.failed { background: #b4552d; }
-.file-main { display: grid; gap: 2px; min-width: 0; }
-.file-actions { display: flex; gap: 8px; }
-.file-main strong { color: #22302a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-main small { color: #7a8a80; font-size: 12px; }
-.text-body { margin: 0; max-height: 60vh; overflow: auto; padding: 14px; border-radius: 6px; background: #f6f8f6; color: #2d3e34; white-space: pre-wrap; word-break: break-word; font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
+.task-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.task-list strong { display: block; font-size: 13px; }
+.task-list small { color: var(--muted); font-size: 12px; }
+
+/* 提取正文：文档文字用界面字体，不用等宽字体制造“技术感”（规范 §3.2）。 */
+.text-body {
+  margin: 0; max-height: 60vh; overflow: auto; padding: 14px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--soft);
+  white-space: pre-wrap; word-break: break-word;
+  font-family: var(--font); font-size: 13px; line-height: 1.7;
+}
 .ocr-warning { margin-bottom: 10px; }
-.draft-error { margin: 10px 0 0; color: #8e302d; font-size: 12.5px; line-height: 1.5; }
-.ocr-textarea :deep(.el-textarea__inner) { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.6; }
-@media (max-width: 720px) { .page-head { flex-direction: column; } .upload-panel { flex-direction: column; align-items: flex-start; } .file-row { grid-template-columns: 10px minmax(0, 1fr) auto; } .file-actions { grid-column: 2 / -1; justify-self: end; } }
+.draft-error { margin-top: 10px; color: var(--warn); font-size: 12.5px; line-height: 1.5; }
+.ocr-textarea :deep(.el-textarea__inner) { font-family: var(--font); font-size: 13px; line-height: 1.7; }
+
+@media (max-width: 900px) {
+  .upload-panel { flex-direction: column; align-items: flex-start; }
+  .file-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .file-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@media (max-width: 680px) {
+  .page-head { flex-direction: column; align-items: flex-start; }
+  .page-head h1 { font-size: var(--font-size-page-title-mobile); }
+  .page-head .actions { justify-content: flex-start; }
+  .file-row { grid-template-columns: 1fr; }
+  .file-main strong { white-space: normal; overflow-wrap: anywhere; }
+}
 </style>

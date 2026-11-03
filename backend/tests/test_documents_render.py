@@ -22,7 +22,7 @@ if sys.platform != "win32":
 
 client = TestClient(app)
 CLASSIC_VERSION_ID = "00000000-0000-4000-8000-000000000011"
-COMPACT_VERSION_ID = "00000000-0000-4000-8000-000000000013"
+COMPACT_VERSION_ID = "00000000-0000-4000-8000-000000000035"
 
 
 def _confirmed_version(title: str = "PDF 测试") -> dict:
@@ -163,7 +163,7 @@ def test_long_resume_preview_reports_multiple_pages():
 
 
 def test_compact_template_preview_fits_one_to_two_pages():
-    """场景：常规长度简历用技术紧凑版预览；预期真实分页落在 1–2 页内。
+    """场景：常规长度简历用「紧凑实用」预览；预期真实分页落在 1–2 页内。
 
     锁定“紧凑但不溢出”的验收线；若模板/字号改动导致超页，这里会先失败。
     """

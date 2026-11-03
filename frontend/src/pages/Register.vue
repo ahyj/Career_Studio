@@ -81,11 +81,13 @@ async function submit() {
 </template>
 
 <style scoped>
+/* 认证页只有两个本地样式：错误提示与提交按钮；其余外观由 AuthShell 与全局令牌统一。 */
 .alert {
   margin-bottom: 16px;
 }
 .submit {
   width: 100%;
+  min-height: 40px;
   margin-top: 4px;
 }
 </style>

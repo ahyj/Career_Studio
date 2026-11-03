@@ -9,6 +9,8 @@
 
 数据复用：不新增表，问题按请求实时生成；回答写入 resume_versions/resume_items。
 """
+from datetime import datetime, timezone
+
 from sqlalchemy.orm import Session
 
 from app.integrations.dify import AI_FALLBACK, configured_client, workflow_configured
@@ -141,6 +143,7 @@ def create_profile_draft(db: Session, owner: str, match_id: str, answers: list[d
         number=latest + 1,
         title=source.title,
         restored_from_id=source.id,
+        updated_at=datetime.now(timezone.utc),
     )
     visible = [item for item in source.items if item.visible]
     draft.items = [

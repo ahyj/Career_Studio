@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElEmpty, ElSkeleton } from 'element-plus'
 import { notificationKindText, unreadCount, type Notification } from '../notifications'
 
 /**
@@ -98,13 +98,19 @@ onMounted(load)
   <section class="notifications">
     <header class="page-head">
       <div>
-        <p class="kicker">通知</p>
         <h1>任务有结果时，在这里看到</h1>
-        <p class="lede">只放摘要，不放任务正文；长任务完成、失败或取消时会写入一条通知。</p>
+        <p class="lede">只放摘要，不放任务正文；长任务完成、失败或取消时会写入一条。</p>
       </div>
-      <div class="head-actions">
-        <el-tag v-if="state === 'success'" effect="plain" round>{{ unread ? `${unread} 条未读` : '全部已读' }}</el-tag>
-        <el-button :disabled="!unread" :loading="markingAll" @click="markAll">全部标为已读</el-button>
+      <div class="actions">
+        <span v-if="state === 'success'" class="note">{{ unread ? `${unread} 条未读` : '全部已读' }}</span>
+        <el-button
+          :disabled="!unread"
+          :loading="markingAll"
+          :title="!unread ? '没有未读通知，无需重复标记' : undefined"
+          @click="markAll"
+        >
+          全部标为已读
+        </el-button>
       </div>
     </header>
 
@@ -118,56 +124,91 @@ onMounted(load)
       <el-button @click="load">刷新</el-button>
     </el-empty>
 
-    <ul v-else class="notice-list" aria-label="通知列表">
-      <li v-for="item in items" :key="item.id" class="notice-item" :class="{ unread: !item.read_at }">
-        <span class="dot" aria-hidden="true" />
+    <ol v-else class="notice-list" aria-label="通知列表">
+      <li v-for="item in items" :key="item.id" class="notice-item notice">
+        <span class="notice-time">{{ formatTime(item.created_at) }}</span>
         <div class="notice-main">
           <div class="notice-title">
-            <strong>{{ item.title || '（无标题）' }}</strong>
-            <el-tag size="small" effect="plain" type="info">{{ notificationKindText(item.kind) }}</el-tag>
-            <el-tag v-if="!item.read_at" size="small" effect="plain" type="success">未读</el-tag>
-            <el-tag v-else size="small" effect="plain" type="info">已读</el-tag>
+            <strong><span v-if="!item.read_at" class="notice-mark" aria-hidden="true" />{{ item.title || '（无标题）' }}</strong>
+            <span class="pill">{{ notificationKindText(item.kind) }}</span>
+            <span class="pill" :class="item.read_at ? '' : 'info'">{{ item.read_at ? '已读' : '未读' }}</span>
           </div>
           <p v-if="item.body" class="notice-body">{{ item.body }}</p>
-          <small>{{ formatTime(item.created_at) }}</small>
         </div>
-        <el-button
-          v-if="!item.read_at"
-          class="read-button"
-          size="small"
-          :loading="busyId === item.id"
-          :disabled="!!busyId && busyId !== item.id"
-          @click="markRead(item)"
-        >
-          标为已读
-        </el-button>
+        <div class="notice-action">
+          <el-button
+            v-if="!item.read_at"
+            size="small"
+            :loading="busyId === item.id"
+            :disabled="!!busyId && busyId !== item.id"
+            :title="!!busyId && busyId !== item.id ? '正在标记另一条，请稍候' : undefined"
+            @click="markRead(item)"
+          >
+            标为已读
+          </el-button>
+        </div>
       </li>
-    </ul>
+    </ol>
   </section>
 </template>
 
 <style scoped>
-.notifications { max-width: 980px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; }
-.lede { margin: 10px 0 0; color: #5d6d63; max-width: 46em; line-height: 1.6; }
-.head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.action-alert { margin-bottom: 14px; }
-.notice-list { list-style: none; margin: 0; padding: 0; border: 1px solid #dbe3dc; border-radius: 10px; background: #fff; overflow: hidden; }
-.notice-item { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: start; gap: 14px; padding: 16px 18px; border-bottom: 1px solid #e4eae5; }
+/* 列表按时间对齐成一条阅读轴：左列时间、右列动作，宽度变化时只有正文换行。 */
+.notice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.notice-item {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
 .notice-item:last-child { border-bottom: 0; }
-.notice-item.unread { background: #f7fbf8; }
-.dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #cfdad2; }
-.notice-item.unread .dot { background: #28664f; }
+/* 未读只靠标题前的标记与「未读」标签表达，不用整行底色抢占注意力。 */
+.notice-mark {
+  width: 5px;
+  height: 5px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: inline-block;
+  vertical-align: 3px;
+}
+.notice-time {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+  font-variant-numeric: tabular-nums;
+}
 .notice-main { display: grid; gap: 5px; min-width: 0; }
 .notice-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.notice-title strong { color: #22302a; font-size: 14.5px; overflow-wrap: anywhere; }
-.notice-body { margin: 0; color: #52645a; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
-.notice-main small { color: #7a8a80; font-size: 12px; }
-@media (max-width: 640px) {
+.notice-title strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.notice-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.notice-action { display: flex; align-items: center; justify-self: end; }
+.action-alert { margin-bottom: 14px; }
+
+@media (max-width: 900px) {
+  .notice-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .notice-time { grid-column: 1 / -1; line-height: 1.6; }
+}
+@media (max-width: 680px) {
   .page-head { flex-direction: column; }
-  .notice-item { grid-template-columns: 8px minmax(0, 1fr); }
-  .read-button { grid-column: 2; justify-self: start; }
+  .notice-item { grid-template-columns: minmax(0, 1fr); padding: 16px 18px; }
+  .notice-action { justify-self: start; }
 }
 </style>

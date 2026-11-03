@@ -91,9 +91,8 @@ onMounted(() => { void load() })
   <section class="admin">
     <header class="page-head">
       <div>
-        <p class="kicker">V1.5 · 管理员</p>
-        <h1>账号元数据、会话与审计</h1>
-        <p class="lede">这里只展示账号元数据与审计摘要，不读取任何简历、JD 或匹配正文。</p>
+        <h1>管理员</h1>
+        <p class="lede">账号元数据、会话与审计。这里只展示元数据与审计摘要，不读取任何简历、JD 或匹配正文。</p>
       </div>
     </header>
 
@@ -103,50 +102,83 @@ onMounted(() => { void load() })
     </el-alert>
     <template v-else>
       <el-alert v-if="temporary" type="warning" :closable="false" show-icon title="临时密码只显示一次，请让用户登录后立即修改" class="temp-alert">
-        <code>{{ temporary }}</code>
+        <code class="temp-code">{{ temporary }}</code>
       </el-alert>
+
       <section class="panel">
-        <h2>账号</h2>
-        <el-table :data="users" size="small" border>
-          <el-table-column prop="username" label="用户名" min-width="140" />
-          <el-table-column prop="role" label="角色" width="90">
-            <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.role }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="停用" width="90">
-            <template #default="{ row }"><el-switch v-model="row.disabled" :loading="busyId === row.id" @change="toggleDisabled(row)" /></template>
-          </el-table-column>
-          <el-table-column label="操作" width="130">
-            <template #default="{ row }"><el-button size="small" :loading="busyId === row.id" @click="resetPassword(row)">重置密码</el-button></template>
-          </el-table-column>
-        </el-table>
+        <div class="panel-pad">
+          <div class="panelhead">
+            <div>
+              <h2>账号</h2>
+              <p>停用会立即阻止登录；重置密码会撤销该账号的全部会话。</p>
+            </div>
+            <span class="pill">{{ users.length }} 个账号</span>
+          </div>
+          <el-table :data="users" size="small" empty-text="还没有账号">
+            <el-table-column prop="username" label="用户名" min-width="140" />
+            <el-table-column prop="role" label="角色" width="90">
+              <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.role }}</el-tag></template>
+            </el-table-column>
+            <el-table-column label="停用" width="90">
+              <template #default="{ row }"><el-switch v-model="row.disabled" :loading="busyId === row.id" @change="toggleDisabled(row)" /></template>
+            </el-table-column>
+            <el-table-column label="操作" width="130">
+              <template #default="{ row }"><el-button size="small" :loading="busyId === row.id" @click="resetPassword(row)">重置密码</el-button></template>
+            </el-table-column>
+          </el-table>
+        </div>
       </section>
 
       <section class="panel">
-        <h2>审计事件</h2>
-        <el-table :data="audit" size="small" border>
-          <el-table-column prop="action" label="动作" min-width="140" />
-          <el-table-column prop="subject_id" label="主体" min-width="180" />
-          <el-table-column prop="status" label="状态" width="100" />
-          <el-table-column label="时间" width="180"><template #default="{ row }">{{ formatDate(row.created_at) }}</template></el-table-column>
-        </el-table>
+        <div class="panel-pad">
+          <div class="panelhead">
+            <div>
+              <h2>审计事件</h2>
+              <p>最近 100 条操作记录；只含主体与动作，不含正文。</p>
+            </div>
+            <span class="pill">{{ audit.length }} 条</span>
+          </div>
+          <el-table :data="audit" size="small" empty-text="还没有审计事件">
+            <el-table-column prop="action" label="动作" min-width="140" />
+            <el-table-column prop="subject_id" label="主体" min-width="180" />
+            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column label="时间" width="180"><template #default="{ row }">{{ formatDate(row.created_at) }}</template></el-table-column>
+          </el-table>
+        </div>
       </section>
 
       <section class="panel">
-        <h2>备份状态</h2>
-        <el-alert :type="backups?.configured ? 'success' : 'warning'" :closable="false" show-icon :title="backups?.note || '未读取到备份状态'" />
+        <div class="panel-pad">
+          <div class="panelhead">
+            <div>
+              <h2>备份状态</h2>
+              <p>备份由后端配置决定；未配置时不会在界面上生成假状态。</p>
+            </div>
+          </div>
+          <el-alert :type="backups?.configured ? 'success' : 'warning'" :closable="false" show-icon :title="backups?.note || '未读取到备份状态'" />
+        </div>
       </section>
     </template>
   </section>
 </template>
 
 <style scoped>
-.admin { max-width: 1180px; }
-.page-head { margin-bottom: 18px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: .14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); color: #1f2d26; }
-.lede { color: #5d6d63; line-height: 1.6; }
-.panel { margin-bottom: 16px; padding: 18px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fff; }
-.panel h2 { margin: 0 0 12px; font-size: 17px; color: #22302a; }
-.temp-alert { margin-bottom: 14px; }
-code { word-break: break-all; }
+.panel + .panel { margin-top: 16px; }
+.temp-alert { margin-bottom: 16px; }
+.temp-code {
+  display: inline-block; margin-top: 8px; padding: 4px 9px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); font-family: var(--font); font-weight: 600;
+  word-break: break-all;
+}
+/* 表格只保留横向结构线，去掉外层边框，读数时不被网格噪声打断。 */
+.panel :deep(.el-table) { --el-table-border-color: transparent; }
+.panel :deep(.el-table th.el-table__cell) { border-bottom: 1px solid var(--line); }
+.panel :deep(.el-table__inner-wrapper::before) { display: none; }
+
+@media (max-width: 680px) {
+  .page-head { flex-direction: column; align-items: flex-start; }
+  .page-head h1 { font-size: var(--font-size-page-title-mobile); }
+  .panelhead { flex-wrap: wrap; }
+}
 </style>

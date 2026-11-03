@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElEmpty, ElMessage, ElMessageBox, ElSkeleton, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElEmpty, ElMessage, ElMessageBox, ElSkeleton } from 'element-plus'
 import { groupRecycleItems, recycleErrorText, remainingDays, remainingText, type RecycleItem, type RecycleRow } from './recycle'
 
 /**
@@ -118,12 +118,13 @@ function expiryText(item: RecycleItem) {
   return text === '未知' ? '有效期未知' : `${text} 到期`
 }
 
-/** 剩余天数决定标签颜色：<=3 天提醒，<=0 天标红，缺失保持中性。 */
-function daysType(item: RecycleItem): 'warning' | 'danger' | 'info' {
+/**
+ * 剩余天数标签：<=3 天（含已过期）用提醒色，其余中性。
+ * 具体含义始终由 remainingText 的文字表达，颜色只做辅助。
+ */
+function daysPill(item: RecycleItem) {
   const days = remainingDays(item.expires_at)
-  if (days === null) return 'info'
-  if (days <= 0) return 'danger'
-  return days <= 3 ? 'warning' : 'info'
+  return days !== null && days <= 3 ? 'pill warn' : 'pill'
 }
 
 function daysText(item: RecycleItem) {
@@ -137,12 +138,11 @@ onMounted(load)
   <section class="recycle">
     <header class="page-head">
       <div>
-        <p class="kicker">回收站</p>
-        <h1>删掉的东西，先在这里放一会儿</h1>
+        <h1>回收站</h1>
         <p class="lede">删除简历、岗位或文件后会先进入回收站；恢复后回到原列表，彻底删除则无法找回。</p>
       </div>
-      <div class="head-actions">
-        <el-tag v-if="state === 'success'" effect="plain" round>{{ total }} 项</el-tag>
+      <div class="actions">
+        <span v-if="state === 'success'" class="pill">{{ total }} 项</span>
         <el-button :disabled="state === 'loading'" @click="load">刷新</el-button>
       </div>
     </header>
@@ -153,71 +153,79 @@ onMounted(load)
     <el-alert v-else-if="state === 'error'" type="error" :closable="false" show-icon :title="error">
       <el-button text type="primary" @click="load">重新加载</el-button>
     </el-alert>
-    <el-empty v-else-if="state === 'empty'" description="回收站是空的。删除的简历、岗位和文件会出现在这里。">
-      <el-button @click="load">刷新</el-button>
-    </el-empty>
+    <section v-else-if="state === 'empty'" class="panel">
+      <el-empty description="回收站是空的。删除的简历、岗位和文件会出现在这里。">
+        <el-button @click="load">刷新</el-button>
+      </el-empty>
+    </section>
 
     <div v-else class="groups">
       <section v-for="group in groups" :key="group.kind" class="panel">
-        <div class="group-head">
-          <h2>{{ group.label }}</h2>
-          <el-tag size="small" effect="plain" type="info">{{ group.items.length }} 项</el-tag>
+        <div class="panel-pad">
+          <div class="panelhead">
+            <h2>{{ group.label }}</h2>
+            <span class="pill">{{ group.items.length }} 项</span>
+          </div>
+          <ul class="rows">
+            <li v-for="item in group.items" :key="itemKey(item)" class="row">
+              <div class="row-main">
+                <strong>{{ item.title || '未命名' }}</strong>
+                <small>删除于 {{ formatDate(item.deleted_at) }} · {{ expiryText(item) }}</small>
+              </div>
+              <span :class="daysPill(item)">{{ daysText(item) }}</span>
+              <div class="row-actions">
+                <el-button
+                  size="small"
+                  :loading="isBusy(item, 'restore')"
+                  :disabled="!!busyKey && !isBusy(item, 'restore')"
+                  :title="!!busyKey && !isBusy(item, 'restore') ? '另一条记录正在处理，完成后再操作' : ''"
+                  @click="restore(item)"
+                >
+                  恢复
+                </el-button>
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="isBusy(item, 'purge')"
+                  :disabled="!!busyKey && !isBusy(item, 'purge')"
+                  :title="!!busyKey && !isBusy(item, 'purge') ? '另一条记录正在处理，完成后再操作' : ''"
+                  @click="purge(item)"
+                >
+                  彻底删除
+                </el-button>
+              </div>
+            </li>
+          </ul>
         </div>
-        <ul class="rows">
-          <li v-for="item in group.items" :key="itemKey(item)" class="row">
-            <div class="row-main">
-              <strong>{{ item.title || '未命名' }}</strong>
-              <small>删除于 {{ formatDate(item.deleted_at) }} · {{ expiryText(item) }}</small>
-            </div>
-            <el-tag :type="daysType(item)" effect="plain" size="small">{{ daysText(item) }}</el-tag>
-            <div class="row-actions">
-              <el-button
-                size="small"
-                :loading="isBusy(item, 'restore')"
-                :disabled="!!busyKey && !isBusy(item, 'restore')"
-                @click="restore(item)"
-              >
-                恢复
-              </el-button>
-              <el-button
-                size="small"
-                type="danger"
-                plain
-                :loading="isBusy(item, 'purge')"
-                :disabled="!!busyKey && !isBusy(item, 'purge')"
-                @click="purge(item)"
-              >
-                彻底删除
-              </el-button>
-            </div>
-          </li>
-        </ul>
       </section>
     </div>
   </section>
 </template>
 
 <style scoped>
-.recycle { max-width: 980px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.kicker { margin: 0 0 6px; color: #28664f; font-size: 12px; letter-spacing: 0.14em; }
-h1 { margin: 0; font-family: "Songti SC", "SimSun", Georgia, serif; font-size: clamp(24px, 3vw, 32px); line-height: 1.3; color: #1f2d26; }
-.lede { margin: 10px 0 0; color: #5d6d63; max-width: 46em; line-height: 1.6; }
-.head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .action-alert { margin-bottom: 14px; }
 .groups { display: grid; gap: 16px; }
-.panel { padding: 18px 20px; border: 1px solid #dbe3dc; border-radius: 10px; background: #fbfdfb; }
-.group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-h2 { margin: 0; font-size: 16px; color: #22302a; }
 .rows { list-style: none; margin: 0; padding: 0; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid #e4eae5; }
+.row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 14px; padding: 14px 0; border-top: 1px solid var(--row-line);
+}
 .row-main { display: grid; gap: 3px; min-width: 0; }
-.row-main strong { color: #22302a; overflow-wrap: anywhere; }
-.row-main small { color: #7a8a80; font-size: 12px; }
+.row-main strong { font-weight: 600; overflow-wrap: anywhere; }
+.row-main small { color: var(--muted); font-size: 12px; }
 .row-actions { display: flex; gap: 8px; }
-@media (max-width: 720px) {
-  .page-head { flex-direction: column; }
+/* 另一行正在处理时按钮禁用：保留可读文字并说明原因，不只变灰。 */
+.row-actions :deep(.el-button.is-disabled) { background: var(--soft); border-color: var(--control-line); color: var(--muted); }
+
+@media (max-width: 900px) {
   .row { grid-template-columns: minmax(0, 1fr) auto; }
   .row-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
+@media (max-width: 680px) {
+  .page-head { flex-direction: column; align-items: flex-start; }
+  .page-head h1 { font-size: var(--font-size-page-title-mobile); }
+  .page-head .actions { justify-content: flex-start; }
+  .row-actions { justify-content: flex-start; }
 }
 </style>

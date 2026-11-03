@@ -61,6 +61,24 @@ NEGATION_FALSE_POSITIVES = (
 # 泛化词：2 字共享只是这类词时不算 partial，避免“沟通能力”被“能力”判成部分命中。
 GENERIC_SHARED = {"能力", "经验", "系统", "管理", "技术", "工作", "相关"}
 
+# JD 图片只认这几种 data URL 前缀。为什么不收 http URL/SVG：岗位数据来自用户粘贴，
+# 存任意来源会让前端 img 去加载外部内容；SVG 还可能带脚本。长度上限由 Schema 卡（超长 422）。
+JD_IMAGE_PREFIXES = ("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")
+
+
+def clean_company(value: str | None) -> str | None:
+    """公司名去首尾空白；空串/纯空白返回 None，与旧数据的“未填写”保持同一表示。"""
+    return (value or "").strip() or None
+
+
+def clean_jd_image(value: str | None) -> str | None:
+    """只保留合法 data URL；空串或前缀非法返回 None，由调用方落 NULL。
+
+    为什么非法前缀不报 422：契约要求服务端静默丢弃，旧调用方带普通 URL 时岗位仍可创建；
+    超长仍由 Pydantic 返回 422，避免把超大图片写进库。
+    """
+    return value if value and value.startswith(JD_IMAGE_PREFIXES) else None
+
 
 def list_jobs(db, owner):
     """按当前所有者列出岗位版本和结构化要求；回收站里的岗位不再参与匹配选择。"""
@@ -70,14 +88,22 @@ def list_resumes(db, owner):
     """按当前所有者列出简历及版本，供岗位匹配选择；回收站里的简历不出现。"""
     return db.query(Resume).filter(Resume.owner_id == owner, Resume.deleted_at.is_(None)).order_by(Resume.created_at.desc()).all()
 
-def update_job_version(db, owner, version_id, title, jd_text):
-    """只允许修改草稿 JD，已确认版本必须保持不可变。"""
+def update_job_version(db, owner, version_id, title, jd_text, company=None, jd_image=None):
+    """只允许修改草稿 JD，已确认版本必须保持不可变。
+
+    company/jd_image 传 None 表示本次不修改（兼容旧调用方），空串表示显式清空：
+    company 落在 Job 级（同一岗位各版本共用），jd_image 落在当前版本级（旧版本保留旧图）。
+    """
     version = active_job_version(db, owner, version_id)
     if version.status != "draft":
         raise ValueError("confirmed_job_immutable")
     version.title = title
     version.jd_text = jd_text
     version.job.title = title
+    if company is not None:
+        version.job.company = clean_company(company)
+    if jd_image is not None:
+        version.jd_image = clean_jd_image(jd_image)
     db.commit()
     db.refresh(version)
     return version
