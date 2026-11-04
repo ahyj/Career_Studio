@@ -408,3 +408,4 @@
 - 边界：四个功能的后端 API/模型/数据保留未删，避免旧数据悬空/后续重加；投递页不再提供求职信/面试准备入口；旧 PDF 解析出的草稿需要重新上传才能得到修正结果。
 - 验证：按用户要求未跑 pytest/vitest/build/e2e；仅 py_compile/app import、Vue SFC 解析、PDF 样本解析前后对比、迁移 `0022` 已应用到 PG 开发库。
 - 遗留：富文本仅支持基础标签；预览/PDF 的章节标题放大是全局 CSS，模板个别覆盖可能生效不完全；旧 `/jobs` 等深链无 redirect；功能下线后的旧后端代码仍待后续清理。
+- 追加（同日）：用户要求把四个页面加回；已从 `c25b348` 恢复 `Jobs.vue`/`Compare.vue`/`Batch.vue`/`Suggestions.vue` 与 jobsPage/compare/profileQuestions/suggestionType 及 spec，恢复路由与侧栏导航；Workspace 暂不恢复岗位/匹配卡片，后端无需改动。

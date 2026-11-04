@@ -40,6 +40,10 @@ type NavItem = { to: string; label: string; exact?: boolean; icon: string }
 const mainNav: NavItem[] = [
   { to: '/', label: '工作台', exact: true, icon: 'M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-8Z' },
   { to: '/resumes', label: '我的简历', icon: 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h6M10 16h6' },
+  { to: '/jobs', label: '岗位与匹配', icon: 'M4 8h16v11H4zM9 8V5h6v3M4 12h16' },
+  { to: '/compare', label: '岗位对比', icon: 'M8 7v10M4 11l4-4 4 4M16 17V7M12 13l4 4 4-4' },
+  { to: '/batch', label: '批量匹配', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
+  { to: '/suggestions', label: '建议审核', icon: 'M9 6h11M9 12h11M9 18h11M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17' },
   { to: '/applications', label: '投递跟踪', icon: 'M4 12h15M13 6l6 6-6 6' },
   { to: '/library', label: '资料库', icon: 'M3 7h7l2 2h9v10H3z' },
 ]
