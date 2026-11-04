@@ -143,6 +143,10 @@ def _purge_file(db: Session, owner: str, row: File) -> None:
     # 文档固定引用生成的文件；被引用时拒绝，避免下载链接指向已删除文件。
     if db.query(Document).filter(Document.owner_id == owner, Document.file_id == row.id).first():
         raise ValueError("object_in_use")
+    # 投递附件（0022 起 applications.resume_file_id）同样固定引用这个文件：
+    # 被引用时拒绝硬删，否则外键会直接报错，投递记录也会留下失效的下载链接。
+    if db.query(Application).filter(Application.owner_id == owner, Application.resume_file_id == row.id).first():
+        raise ValueError("object_in_use")
     db.query(FileText).filter(FileText.file_id == row.id).delete(synchronize_session=False)
     key = row.storage_key
     db.delete(row)

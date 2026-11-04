@@ -17,12 +17,13 @@ const routes = [
   { path: '/', component: () => import('./pages/Workspace.vue'), meta: { title: '工作台' } },
   { path: '/resumes', component: () => import('./pages/ResumeList.vue'), meta: { title: '我的简历' } },
   { path: '/resumes/:id', component: () => import('./pages/Resumes.vue'), meta: { title: '编辑简历' } },
-  { path: '/jobs', component: () => import('./pages/Jobs.vue'), meta: { title: '岗位与匹配' } },
-  { path: '/compare', component: () => import('./pages/Compare.vue'), meta: { title: '岗位对比' } },
-  { path: '/batch', component: () => import('./pages/Batch.vue'), meta: { title: '批量匹配' } },
-  { path: '/suggestions', component: () => import('./pages/Suggestions.vue'), meta: { title: '建议审核' } },
   // 文档页已并入简历页（导出现在在简历页右侧面板）；保留旧链接重定向，避免书签/历史 404。
   { path: '/documents', redirect: '/resumes' },
+  // 2026-11-04 用户下线岗位匹配/对比/批量/建议审核：旧书签到工作台，不再渲染空白 RouterView。
+  { path: '/jobs', redirect: '/' },
+  { path: '/compare', redirect: '/' },
+  { path: '/batch', redirect: '/' },
+  { path: '/suggestions', redirect: '/' },
   { path: '/applications', component: () => import('./pages/Applications.vue'), meta: { title: '投递跟踪' } },
   { path: '/library', component: () => import('./pages/Library.vue'), meta: { title: '资料库' } },
   { path: '/notifications', component: () => import('./pages/Notifications.vue'), meta: { title: '通知' } },

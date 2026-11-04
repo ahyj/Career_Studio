@@ -196,10 +196,11 @@ def main() -> int:
         def workspace() -> None:
             page.goto(WEB + "/", wait_until="networkidle")
             page.wait_for_timeout(800)
-            # 2026-11-02 视觉改造：工作台标题与结构变更，KPI 卡片行已移除，改为目标岗位 + 流程 + 待办。
+            # 2026-11-04 岗位与匹配功能下线：工作台不再有目标岗位/匹配卡片，
+            # 保留标题、当天待办与投递面板作为冒烟锚点。
             assert "把下一步" in page.locator(".page-head h1").inner_text()
-            assert page.locator(".focus").count() == 1
-            assert "继续审核" in page.content()
+            assert page.locator(".todos").count() == 1
+            assert "正在推进的投递" in page.content()
 
         def library() -> None:
             sample = temp_root / "e2e-notes.md"

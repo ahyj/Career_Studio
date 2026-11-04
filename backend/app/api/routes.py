@@ -303,6 +303,25 @@ def delete_file(fid: str, session: Session = Depends(db), owner: str = Depends(c
     except ValueError as exc:
         err(str(exc), 404)
 
+@router.get("/files/{fid}/download")
+def download_file(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """下载资料库文件作为投递附件；只提供 PDF（简历附件的约定格式）。
+
+    与其它文件接口一致：owner 隔离、回收站文件不可下载（否则等于绕过回收站）。
+    文件名按原文件名返回；非 ASCII 文件名用 RFC 5987 的 filename* 编码，
+    ASCII fallback 保证老客户端也能保存，不会出现中文乱码。
+    """
+    row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if row is None: err("file_not_found", 404)
+    if Path(row.filename).suffix.lower() != ".pdf": err("file_not_pdf")
+    try: path = storage_path(row.storage_key)
+    except ValueError: err("file_not_found", 404)
+    if not path.exists(): err("file_not_found", 404)
+    headers = {
+        "Content-Disposition": f"attachment; filename=\"resume.pdf\"; filename*=UTF-8''{quote(row.filename, safe='')}",
+    }
+    return FileResponse(path, media_type="application/pdf", headers=headers)
+
 @router.get("/tasks")
 def list_tasks(limit: int = 20, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """最近任务（上传提取/AI/PDF）；只给状态与错误码，不返回正文。"""
@@ -882,7 +901,8 @@ def download_resume_docx(vid: str, template_version_id: str | None = None, sessi
 
 @router.post("/applications", response_model=ApplicationOut)
 def create_application_route(payload: ApplicationCreateIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
-    """创建投递：固定引用岗位/简历版本与可选 PDF；初始状态为待投递。"""
+    """创建投递：可只填来源/公司/JD 等记录内容（2026-11-04 起不强制岗位与简历），
+    也可像旧客户端一样传 job_version_id + resume_version_id 固定引用版本与 PDF。"""
     try:
         application = create_application(
             session,
@@ -893,6 +913,15 @@ def create_application_route(payload: ApplicationCreateIn, session: Session = De
             payload.channel,
             payload.notes,
             payload.applied_at,
+            source=payload.source,
+            company=payload.company,
+            jd_mode=payload.jd_mode,
+            jd_text=payload.jd_text,
+            jd_image=payload.jd_image,
+            resume_file_id=payload.resume_file_id,
+            greeting=payload.greeting,
+            intro=payload.intro,
+            status=payload.status,
         )
     except ValueError as exc: err(str(exc))
     return serialize_application(application)
@@ -1037,7 +1066,10 @@ def read_application(aid: str, session: Session = Depends(db), owner: str = Depe
     if not application: err("application_not_found", 404)
     return serialize_application(application)
 
+# 投递状态更新同时接受 PUT 与 POST：投递页按“更新资源字段”用 PUT，旧客户端/旧脚本
+# 仍用 POST；两个方法指向同一实现，保证状态机只有一份。
 @router.post("/applications/{aid}/status", response_model=ApplicationOut)
+@router.put("/applications/{aid}/status", response_model=ApplicationOut)
 def update_application_status(aid: str, payload: ApplicationStatusIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """状态机：正向可跳级、不可回退；拒绝/主动终止可从任意未终结状态进入；事件只追加。"""
     try:

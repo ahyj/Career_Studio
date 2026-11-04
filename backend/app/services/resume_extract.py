@@ -141,6 +141,17 @@ def _split_sections(lines: list[str]) -> tuple[list[str], dict[str, list[str]]]:
             continue
         section, inline = _match_section(line)
         if section is not None:
+            # 「简介：」「项目：」等字段常出现在项目/经历条目内部，不能当成章节切换；
+            # 只有真正的「个人简介/自我评价」等长标题才切段。
+            field_like_summary = (
+                section == "summary"
+                and inline is not None
+                and current in ("project", "experience")
+                and not line.startswith(("个人简介", "自我评价", "个人总结", "个人概述", "自我介绍", "个人优势"))
+            )
+            if field_like_summary:
+                sections[current].append(line)
+                continue
             current = section
             if inline:
                 sections[section].append(inline)
@@ -205,7 +216,8 @@ def _split_education(text: str) -> tuple[str, str, str]:
             degree = keyword
             text = (text[:index] + " " + text[index + len(keyword):]).strip(" ·-—|")
             break
-    major = re.sub(r"\s{2,}", " ", text).strip(" ·-—|")
+    major = re.split(r"主修课程|主要课程|核心课程", text)[0].strip(" ·-—|")
+    major = re.sub(r"[（(]\s*[)）]", "", major).strip()
     return school, degree, major
 
 
@@ -270,7 +282,13 @@ def _group_entries(lines: list[str], kind: str) -> list[list[str]]:
             bool(current)
             and not _is_bullet(line)
             and _is_entry_header(line, kind)
-            and (_is_bullet(current[-1]) or boundary or dated_pair)
+            and (
+                _is_bullet(current[-1])
+                or boundary
+                or dated_pair
+                # 项目名行常带日期区间；PDF 没有空行/项目符号时也要切开两个项目。
+                or (kind == "project" and bool(_extract_period(line)))
+            )
         )
         if starts_new:
             entries.append(current)
@@ -311,12 +329,21 @@ def _parse_projects(lines: list[str]) -> list[dict]:
         name = _remove_period(header).strip(" ·-—|")
         tech: list[str] = []
         bullets: list[str] = []
+        # PDF 常把「技术栈：...」折成多行；后续以序号/项目符号开头的短行继续算技术栈，
+        # 直到遇到「简介：」「具体内容：」等描述标签或正常描述句。
+        in_tech = False
         for line in rest:
             match = _TECH_LABEL_RE.match(line)
             if match:
                 tech.extend(_split_tags(match.group(1)))
-            else:
-                bullets.append(line)
+                in_tech = True
+                continue
+            if in_tech and _BULLET_PREFIX.match(line) and not re.search(r"[：:]", line):
+                tech.extend(_split_tags(_BULLET_PREFIX.sub("", line)))
+                in_tech = False
+                continue
+            in_tech = False
+            bullets.append(line)
         bullets = _clean_bullets(bullets)
         if name or bullets or tech:
             result.append({"name": name, "period": period, "tech": tech, "bullets": bullets})

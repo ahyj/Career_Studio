@@ -9,7 +9,9 @@ JSON 里猜字段。投影只读版本条目，不修改原条目，也不复制
 PDF/DOCX 一律不得传，避免草稿未经确认就被导出成正式文件。
 """
 import re
+from html import escape as html_escape
 
+from markupsafe import Markup
 from sqlalchemy.orm import Session
 
 from app.models import Document, ResumeVersion, Template, TemplateVersion
@@ -69,6 +71,45 @@ BASICS_DEFAULT_FIELDS = {
 def _text(value) -> str:
     """把可选文本安全转成字符串；None、数字等非字符串不参与渲染。"""
     return value.strip() if isinstance(value, str) else ""
+
+
+# 富文本输入只允许这些基础标签；模板用 Jinja 自动转义，只有白名单标签被重新放行。
+_RICH_TAG_RE = re.compile(r"</?(?:b|strong|i|em|u|ul|ol|li|br|p|div)\b", re.I)
+
+
+def _rich_text(value) -> Markup:
+    """把编辑器 HTML 收敛成安全子集，供模板以 Markup 原样输出。
+
+    为什么不在前端直接信任 innerHTML：模板/预览/DOCX 共用投影，服务端必须做最后
+    一道白名单；只保留加粗/斜体/下划线/列表/换行/段落，去掉全部属性与脚本。
+    旧数据是纯文本：先转义再把换行变成 <br>，与之前显示一致。
+    """
+    text = _text(value)
+    if not text:
+        return Markup("")
+    if not _RICH_TAG_RE.search(text):
+        return Markup(html_escape(text).replace("\n", "<br>"))
+    pieces: list[str] = []
+    position = 0
+    for match in re.finditer(r"<[^>]*>", text):
+        pieces.append(html_escape(text[position:match.start()]))
+        tag = match.group(0)
+        normalized = re.fullmatch(r"<\s*(/?)\s*(b|strong|i|em|u|ul|ol|li|br|p|div)\s*/?\s*>", tag, re.I)
+        if normalized:
+            close, name = bool(normalized.group(1)), normalized.group(2).lower()
+            if name == "br":
+                pieces.append("<br>")
+            elif name in ("b", "strong"):
+                pieces.append("</b>" if close else "<b>")
+            elif name in ("i", "em"):
+                pieces.append("</i>" if close else "<i>")
+            elif name == "u":
+                pieces.append("</u>" if close else "<u>")
+            else:
+                pieces.append(f"</{name}>" if close else f"<{name}>")
+        position = match.end()
+    pieces.append(html_escape(text[position:]))
+    return Markup("".join(pieces))
 
 
 def _bullets(data: dict) -> list[str]:
@@ -255,20 +296,20 @@ def project_items(items) -> dict:
                 basics.update(_project_basics(data))
                 basics_done = True
         elif kind == "summary":
-            sections["summary"] = _text(data.get("text")) or _text(data.get("content"))
+            sections["summary"] = _rich_text(data.get("text") or data.get("content"))
         elif kind == "experience":
             sections["experience"].append({
                 "title": _text(data.get("title")) or _text(data.get("role")),
                 "organization": _text(data.get("organization")) or _text(data.get("company")),
                 "period": _text(data.get("period")) or _text(data.get("date")),
-                "bullets": _bullets(data),
+                "bullets": [_rich_text(item) for item in _bullets(data)],
             })
         elif kind == "project":
             sections["projects"].append({
                 "name": _text(data.get("name")) or _text(data.get("title")),
                 "period": _text(data.get("period")) or _text(data.get("date")),
                 "tech": "、".join(_split_tags(data.get("tech") or data.get("technologies"))),
-                "bullets": _bullets(data),
+                "bullets": [_rich_text(item) for item in _bullets(data)],
             })
         elif kind == "education":
             sections["education"].append({
@@ -282,7 +323,7 @@ def project_items(items) -> dict:
         elif kind == "honor":
             sections["honors"].append({
                 "title": _text(data.get("title")),
-                "description": _text(data.get("description")) or _text(data.get("text")),
+                "description": _rich_text(data.get("description") or data.get("text")),
                 "period": _text(data.get("period")) or _text(data.get("date")),
             })
         # 其它 item_type 不进入模板：宁可少渲染，也不把未知 JSON 塞进 PDF。

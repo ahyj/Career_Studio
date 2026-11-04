@@ -13,6 +13,7 @@ import {
   ElSwitch,
 } from 'element-plus'
 import LivePreview from '../components/LivePreview.vue'
+import RichTextEditor from '../components/RichTextEditor.vue'
 import TemplatePicker from '../components/TemplatePicker.vue'
 import { buildSaveItems, type ResumeItem } from './resumeSave'
 import {
@@ -909,7 +910,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="field wide">
                   <span class="field-label">工作描述</span>
-                  <el-input v-model="item.data.description" type="textarea" :rows="3" maxlength="800" :disabled="readonly" placeholder="写清职责、关键动作与结果，不要只复述岗位职责" />
+                  <RichTextEditor v-model="item.data.description" :disabled="readonly" placeholder="写清职责、关键动作与结果，不要只复述岗位职责" />
                 </div>
               </div>
 
@@ -928,7 +929,7 @@ onBeforeUnmount(() => {
                 </div>
                 <label class="field wide">
                   <span class="field-label">项目描述</span>
-                  <el-input v-model="item.data.description" type="textarea" :rows="3" maxlength="800" :disabled="readonly" placeholder="写清项目背景、你负责的部分、技术难点与结果" />
+                  <RichTextEditor v-model="item.data.description" :disabled="readonly" placeholder="写清项目背景、你负责的部分、技术难点与结果" />
                 </label>
               </div>
 
@@ -966,7 +967,7 @@ onBeforeUnmount(() => {
               <div v-else-if="card.key === 'summary'" class="fields item-fields">
                 <label class="field wide">
                   <span class="field-label">个人简介</span>
-                  <el-input v-model="item.data.text" type="textarea" :rows="4" maxlength="500" show-word-limit :disabled="readonly" placeholder="2–3 句话，只写能被核对的事实" />
+                  <RichTextEditor v-model="item.data.text" :disabled="readonly" placeholder="2–3 句话，只写能被核对的事实" />
                 </label>
               </div>
 

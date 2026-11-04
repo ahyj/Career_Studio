@@ -148,9 +148,27 @@ class Document(Base):
 
 
 class Application(Base):
-    """投递记录：固定引用岗位版本/简历版本/PDF；状态变化只追加事件。"""
+    """投递记录：状态变化只追加事件（docs/02 §5.6）。
+
+    两条创建路径共用一张表：
+    - 旧路径：固定引用 job_id + job_version_id + resume_version_id + document_id，
+      记录投出时的岗位版本与 PDF；这三列在 0022 起可空，旧值原样保留。
+    - 独立记录（2026-11-04）：不依赖岗位/简历，直接写 source/company/JD/附件等
+      用户填写的记录内容；job 引用列为 NULL 表示「没有走岗位闭环」。
+    JD 文字与图片由 jd_mode 二选一，另一列保持空串，避免同一条记录出现两份互相
+    矛盾的 JD。resume_file_id 只指向 files 里的 PDF，不复制文件内容。
+    """
     __tablename__ = "applications"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True); job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), index=True); job_version_id: Mapped[str] = mapped_column(ForeignKey("job_versions.id")); resume_version_id: Mapped[str] = mapped_column(ForeignKey("resume_versions.id")); document_id: Mapped[str|None] = mapped_column(ForeignKey("documents.id"), nullable=True); status: Mapped[str] = mapped_column(String(20), default="pending"); applied_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); channel: Mapped[str|None] = mapped_column(String(120), nullable=True); notes: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4())); owner_id: Mapped[str] = mapped_column(String(64), index=True)
+    # 旧路径遗留的三列：0022 起可空，旧记录仍指向当时的岗位/简历版本。
+    job_id: Mapped[str|None] = mapped_column(ForeignKey("jobs.id"), index=True, nullable=True); job_version_id: Mapped[str|None] = mapped_column(ForeignKey("job_versions.id"), nullable=True); resume_version_id: Mapped[str|None] = mapped_column(ForeignKey("resume_versions.id"), nullable=True); document_id: Mapped[str|None] = mapped_column(ForeignKey("documents.id"), nullable=True)
+    # 2026-11-04 新增的记录内容：来源/公司/JD/附件/打招呼语/自我介绍。
+    source: Mapped[str|None] = mapped_column(String(120), nullable=True); company: Mapped[str|None] = mapped_column(String(200), nullable=True)
+    # jd_mode 取 text / image；默认 text，旧行不迁移也保持一致语义。
+    jd_mode: Mapped[str] = mapped_column(String(10), default="text", server_default="text"); jd_text: Mapped[str] = mapped_column(Text, default="", server_default=""); jd_image: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # 简历附件（仅 PDF）：外键指向 files.id，文件删除后附件链接应视为失效，由接口兜底。
+    resume_file_id: Mapped[str|None] = mapped_column(ForeignKey("files.id"), nullable=True); greeting: Mapped[str] = mapped_column(Text, default="", server_default=""); intro: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending"); applied_at: Mapped[datetime|None] = mapped_column(DateTime(timezone=True), nullable=True); channel: Mapped[str|None] = mapped_column(String(120), nullable=True); notes: Mapped[str|None] = mapped_column(Text, nullable=True); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now); updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     events: Mapped[list["ApplicationEvent"]] = relationship(cascade="all, delete-orphan", order_by="ApplicationEvent.created_at")
 
 

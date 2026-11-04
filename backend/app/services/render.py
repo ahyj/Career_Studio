@@ -45,6 +45,12 @@ article { margin-bottom: 4.5mm; }
 h2, .sec-head { margin-top: 5mm; margin-bottom: 2.5mm; }
 li { margin-bottom: 1mm; }
 .row { margin-bottom: .8mm; }
+/* 重点层级：章节标题比正文大一号并加粗，姓名/条目标题/时间也加粗，方便快速扫读。 */
+h1 { font-weight: 700 !important; letter-spacing: -.2pt; }
+h2, .sec-title, .side-h { font-size: 1.18em !important; font-weight: 700 !important; }
+.row strong, .item strong, .tpl-item-title { font-weight: 700; }
+.meta { font-weight: 600; }
+.skills .tag { font-weight: 600; }
 """
 
 

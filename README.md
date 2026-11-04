@@ -54,6 +54,33 @@ pnpm dev
 
 打开 `http://127.0.0.1:5173`，会先进入登录页。初始账号为 `admin`，密码在根目录 `.env` 的 `INITIAL_ADMIN_PASSWORD`；登录后到“设置 → 修改密码”更换，并可删除该环境变量。注册页允许创建普通用户；除 admin 外均只能看到自己的数据。
 
+## 不打开编辑器运行（Windows）
+
+完成上面的依赖安装、数据库迁移和账号初始化后，在项目根目录双击 `启动.cmd`。
+脚本在后台启动 API、Worker 和前端，检查本机服务可访问后自动打开
+`http://127.0.0.1:5173`。可关闭编辑器和启动窗口；关闭浏览器不会停止服务。
+重复启动会复用已记录且正常运行的服务，不会重复启动 Worker。
+
+- 停止：双击 `停止.cmd`，只停止本脚本记录且创建时间匹配的进程树。
+  请等待正在进行的 AI/PDF 等任务结束后再停止；脚本不负责等待业务任务完成。
+- 日志：根目录 `.local-run/` 下的 `api`、`worker`、`web` 各自有 `.out.log`/`.err.log`；
+  每次重新启动会覆盖对应日志。进程记录也在该目录，运行期间不要删除它。
+- 前置条件：`backend/.venv`、`frontend/node_modules` 已安装，Node 在 PATH 中；
+  PostgreSQL 等已配置的数据库须提前运行。Dify 仍由现有外部服务提供。
+- 启动脚本不安装依赖、不迁移数据库、不创建账号、不修改 `.env`，也不配置开机自启。
+  端口 8000/5173 被其他服务占用时直接报错，不会结束其他服务。
+- 本机访问：仅绑定 `127.0.0.1`，前端沿用 Vite 开发服务器，不作为公网部署方案。
+  电脑关机或重启后需再次双击启动；进程意外退出不会自动重启，先停止再重新启动。
+
+不自动打开浏览器：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\local-run.ps1 -Action start -NoBrowser
+```
+
+脚本回归检查：`backend/.venv/Scripts/python.exe scripts/test_local_run.py`。
+测试在临时目录启动模拟服务，占用 8000/5173，不访问真实数据库或 Dify；运行前先停止本机服务。
+
 ## 配置
 
 复制 `.env.example` 为 `.env`（已被 `.gitignore` 忽略），按需填写：

@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElDrawer } from 'element-plus'
+import { ElConfigProvider, ElDrawer } from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { currentUser, logout } from './auth'
 import { refreshUnread, unreadCount } from './notifications'
 
 /**
  * 根外壳：固定侧栏 + 顶部路径栏 + 主内容（设计规范 §4「证据工作室」）。
  *
- * 为什么保留现有路由与入口：规范只改视觉与页面组织，不删登录/注册/回收站/批量匹配/
- * 管理员等在 Demo 中未展示的功能；导航项与路由一一对应，移动端收进抽屉。
+ * 为什么保留现有路由与入口：规范只改视觉与页面组织，不删登录/注册/回收站/管理员等
+ * 在 Demo 中未展示的功能；导航项与路由一一对应，移动端收进抽屉。
  * 当前用户由路由守卫 loadMe 写入 auth.ts，这里只读，不重复请求 /api/auth/me。
  */
 const route = useRoute()
@@ -39,10 +40,6 @@ type NavItem = { to: string; label: string; exact?: boolean; icon: string }
 const mainNav: NavItem[] = [
   { to: '/', label: '工作台', exact: true, icon: 'M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-8Z' },
   { to: '/resumes', label: '我的简历', icon: 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h6M10 16h6' },
-  { to: '/jobs', label: '岗位与匹配', icon: 'M4 8h16v11H4zM9 8V5h6v3M4 12h16' },
-  { to: '/compare', label: '岗位对比', icon: 'M8 7v10M4 11l4-4 4 4M16 17V7M12 13l4 4 4-4' },
-  { to: '/batch', label: '批量匹配', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
-  { to: '/suggestions', label: '建议审核', icon: 'M9 6h11M9 12h11M9 18h11M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17' },
   { to: '/applications', label: '投递跟踪', icon: 'M4 12h15M13 6l6 6-6 6' },
   { to: '/library', label: '资料库', icon: 'M3 7h7l2 2h9v10H3z' },
 ]
@@ -83,6 +80,7 @@ async function signOut() {
 </script>
 
 <template>
+  <el-config-provider :locale="zhCn">
   <div class="app-shell" :class="{ 'auth-only': isAuthPage, 'sidebar-collapsed': sidebarCollapsed }">
     <a v-if="ready && !isAuthPage" class="skip-link" href="#main">跳到主要内容</a>
 
@@ -221,4 +219,5 @@ async function signOut() {
 
     <main v-else id="main" class="auth-main"><RouterView /></main>
   </div>
+  </el-config-provider>
 </template>

@@ -9,6 +9,8 @@
 版本（project_resume 默认 allow_draft=False），不会把草稿导出成正式文件。
 """
 import base64
+import re
+from html import unescape
 from io import BytesIO
 
 from docx import Document as DocxDocument
@@ -78,14 +80,24 @@ def _add_photo(document, photo: str) -> None:
         return
 
 
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _plain(value) -> str:
+    """DOCX 不渲染 HTML：把富文本标签去掉，保留文本与 <br> 换行。"""
+    text = re.sub(r"<br\s*/?>", "\n", str(value or ""), flags=re.I)
+    return unescape(_HTML_TAG_RE.sub("", text)).strip()
+
+
 def _add_bullets(document, bullets: list[str]) -> None:
     for bullet in bullets:
-        if bullet:
-            document.add_paragraph(bullet, style="List Bullet")
+        text = _plain(bullet)
+        if text:
+            document.add_paragraph(text, style="List Bullet")
 
 
 def _add_summary(document, context: dict) -> None:
-    text = context["sections"]["summary"]
+    text = _plain(context["sections"]["summary"])
     if text:
         document.add_paragraph(text)
 
@@ -141,7 +153,7 @@ def _add_honors(document, context: dict, title_color: str) -> None:
             if item["period"]:
                 paragraph.add_run(f"    {item['period']}")
         if item["description"]:
-            document.add_paragraph(item["description"])
+            document.add_paragraph(_plain(item["description"]))
 
 
 # 模块是否有内容；空模块连小标题都不渲染，避免导出里出现只有标题的空小节。
