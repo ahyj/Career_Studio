@@ -17,7 +17,7 @@ from app.schemas.resume import ItemsUpdateIn, PreviewRenderIn, ResumeCreate, Res
 from app.schemas.matching import JobCreate, JobRequirementsIn, JobVersionUpdate, MatchCreate
 from app.schemas.ai import AITestIn, ApplyIn, DecisionIn, PreparationIn, PreparationOut, RunCreateIn
 from app.schemas.document import DocumentCreateIn, DocumentOut
-from app.schemas.application import ApplicationCreateIn, ApplicationOut, ApplicationStatusIn
+from app.schemas.application import ApplicationCreateIn, ApplicationNotesIn, ApplicationOut, ApplicationStatusIn
 from app.schemas.cover_letter import CoverLetterOut, CoverLetterUpdateIn
 from app.schemas.interview_prep import InterviewPrepOut, InterviewPrepUpdateIn
 from app.schemas.compare_summary import CompareSummaryIn
@@ -1088,6 +1088,16 @@ def read_application(aid: str, session: Session = Depends(db), owner: str = Depe
     application = get_application(session, owner, aid)
     if not application: err("application_not_found", 404)
     return serialize_application(application)
+
+@router.patch("/applications/{aid}", response_model=ApplicationOut)
+def patch_application(aid: str, payload: ApplicationNotesIn, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """编辑投递备注（可选字段）；状态修改仍走 /status。"""
+    try:
+        application = update_notes(session, owner, aid, payload.notes)
+    except ValueError as exc:
+        err(str(exc), 404)
+    return serialize_application(application)
+
 
 # 投递状态更新同时接受 PUT 与 POST：投递页按“更新资源字段”用 PUT，旧客户端/旧脚本
 # 仍用 POST；两个方法指向同一实现，保证状态机只有一份。

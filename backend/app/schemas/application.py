@@ -75,6 +75,12 @@ class ApplicationStatusIn(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
 
 
+class ApplicationNotesIn(BaseModel):
+    """编辑投递备注；传空串表示清空。"""
+    model_config = ConfigDict(extra="forbid")
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class ApplicationEventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str

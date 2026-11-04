@@ -75,6 +75,11 @@ const expandedId = ref('')
 const previewOpen = ref(false)
 const previewSrc = ref('')
 const previewPdf = ref('')
+// 备注可随时补充/修改（可选字段），不在新建时强制填写。
+const noteOpen = ref(false)
+const noteTarget = ref<Application | null>(null)
+const noteText = ref('')
+const noteSaving = ref(false)
 
 // —— 新建弹窗状态：字段名与后端 CreateIn 一一对应，提交时只映射一次 ——
 const createOpen = ref(false)
@@ -123,6 +128,33 @@ function openImage(src: string, pdf = '') {
   previewSrc.value = src
   previewPdf.value = pdf
   previewOpen.value = true
+}
+
+function openNote(application: Application) {
+  noteTarget.value = application
+  noteText.value = application.notes || ''
+  noteOpen.value = true
+}
+
+async function saveNote() {
+  const application = noteTarget.value
+  if (!application || noteSaving.value) return
+  noteSaving.value = true
+  try {
+    const response = await fetch(`/api/applications/${application.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ notes: noteText.value }),
+    })
+    if (!response.ok) throw new Error(await message(response, '备注保存失败'))
+    noteOpen.value = false
+    notice.value = '备注已保存'
+    await load()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '备注保存失败'
+  } finally {
+    noteSaving.value = false
+  }
 }
 async function message(response: Response, fallback: string) {
   try {
@@ -375,7 +407,10 @@ onMounted(() => {
               </div>
             </dl>
 
-            <p v-if="application.notes" class="app-notes">备注：{{ application.notes }}</p>
+            <p class="app-notes">
+              备注：{{ application.notes || '未填写' }}
+              <button type="button" class="link" @click="openNote(application)">{{ application.notes ? '修改备注' : '添加备注' }}</button>
+            </p>
 
             <div class="app-links">
               <button type="button" class="link" @click="toggleDetail(application.id)">{{ expandedId === application.id ? '收起详情' : '展开详情' }}</button>
@@ -506,6 +541,15 @@ onMounted(() => {
       <div v-if="previewPdf" class="preview-actions">
         <a class="dl" :href="previewPdf" target="_blank" rel="noopener">打开原始 PDF</a>
       </div>
+    </el-dialog>
+
+    <!-- 备注可选：卡片上的「添加/修改备注」随时打开。 -->
+    <el-dialog v-model="noteOpen" title="投递备注" width="min(480px, 92vw)">
+      <el-input v-model="noteText" type="textarea" :rows="4" maxlength="2000" placeholder="例如：内推人、跟进时间、面试反馈等（可留空）" />
+      <template #footer>
+        <el-button @click="noteOpen = false">取消</el-button>
+        <el-button type="primary" :loading="noteSaving" @click="saveNote">保存备注</el-button>
+      </template>
     </el-dialog>
   </section>
 </template>

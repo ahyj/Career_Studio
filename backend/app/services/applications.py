@@ -230,5 +230,17 @@ def get_application(db: Session, owner: str, application_id: str) -> Application
     return db.query(Application).filter_by(id=application_id, owner_id=owner).first()
 
 
+def update_notes(db: Session, owner: str, application_id: str, notes: str | None) -> Application:
+    """编辑投递备注（可选字段）；空串落成 NULL，避免空串与未填写两种语义。"""
+    application = get_application(db, owner, application_id)
+    if application is None:
+        raise ValueError("application_not_found")
+    application.notes = _clean(notes, 2000) or None
+    application.updated_at = _now()
+    db.commit()
+    db.refresh(application)
+    return application
+
+
 def list_applications(db: Session, owner: str) -> list[Application]:
     return db.query(Application).filter_by(owner_id=owner).order_by(Application.created_at.desc()).all()
