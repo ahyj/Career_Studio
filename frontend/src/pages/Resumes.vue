@@ -317,7 +317,6 @@ async function save() {
   saveNotice.value = ''
   saveRetryable.value = false
   const payload = currentPayload()
-  const sent = JSON.stringify(payload)
   dirty = false
   let succeeded = false
   try {
@@ -352,8 +351,9 @@ async function save() {
     // 只有仍停留在保存时的版本才提示成功，避免切换版本后把旧版本的保存结果显示在新版本上。
     if (selectedVersionId.value === version.id) {
       saveNotice.value = '已保存'
-      // 保存期间用户又改了：保留本地内容，等下一轮防抖保存，不用服务端旧快照覆盖。
-      if (JSON.stringify(currentPayload()) === sent) syncEditorState(saved, false)
+      // 不要用服务端快照回填编辑器：服务端条目 ID 会重建，回填会让当前输入框/富文本
+      // 重新挂载，光标和焦点丢失（用户表现为每次自动保存后要再点一次输入框）。
+      // 本地 items 就是刚提交的内容；只更新版本 revision 供下一次乐观锁保存使用。
     }
   } catch {
     saveError.value = '保存失败，请检查网络后重试'
