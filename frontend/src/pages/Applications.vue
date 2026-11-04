@@ -41,21 +41,27 @@ type Application = {
 type StatusMeta = { value: string; label: string; tone: string }
 type UploadedFile = { id: string; name: string }
 
-/** 投递情况：中文标签对应后端既有 status 值，筛选与标签共用这张表。 */
+/** 投递情况：用户可自由修改，不再有状态机顺序限制。 */
 const STATUSES: StatusMeta[] = [
-  { value: 'pending', label: '待投递', tone: 'pill info' },
   { value: 'applied', label: '已投递', tone: 'pill info' },
-  { value: 'screening', label: '筛选中', tone: 'pill warn' },
+  { value: 'interview_1', label: '一面', tone: 'pill warn' },
+  { value: 'interview_2', label: '二面', tone: 'pill warn' },
+  { value: 'interview_3', label: '三面', tone: 'pill warn' },
   { value: 'assessment', label: '笔试', tone: 'pill warn' },
-  { value: 'interview', label: '面试', tone: 'pill ok' },
-  { value: 'offer', label: 'Offer', tone: 'pill ok' },
-  { value: 'rejected', label: '已拒绝', tone: 'pill' },
-  { value: 'withdrawn', label: '已撤回', tone: 'pill' },
+  { value: 'offer_accepted', label: 'Offer · 已同意', tone: 'pill ok' },
+  { value: 'offer_declined', label: 'Offer · 已拒绝', tone: 'pill' },
 ]
+/** 旧记录状态只用于展示，不进入新下拉选项。 */
+const LEGACY_LABELS: Record<string, string> = {
+  pending: '待投递',
+  screening: '筛选中',
+  interview: '面试',
+  offer: 'Offer',
+  rejected: '已拒绝',
+  withdrawn: '已撤回',
+}
 /** 岗位来源固定选项；下拉允许 filterable + allow-create，用户可写自己的渠道名。 */
 const SOURCES = ['BOSS直聘', '智联招聘', '前程无忧', '拉勾', '猎聘', '内推', '官网', '其他']
-const FORWARD = ['pending', 'applied', 'screening', 'assessment', 'interview', 'offer']
-const TERMINAL = ['rejected', 'withdrawn']
 /** 前端先拦一次，后端 upload 接口同样限制 10MB（MAX_UPLOAD_BYTES）。 */
 const MAX_PDF_BYTES = 10 * 1024 * 1024
 
@@ -65,13 +71,16 @@ const notice = ref('')
 const applications = ref<Application[]>([])
 const filter = ref('')
 const expandedId = ref('')
-const statusEdits = ref<Record<string, { status: string; note: string }>>({})
+// 图片查看：JD 截图与简历 PDF 首图共用同一个大图弹窗；简历另给「打开 PDF」。
+const previewOpen = ref(false)
+const previewSrc = ref('')
+const previewPdf = ref('')
 
 // —— 新建弹窗状态：字段名与后端 CreateIn 一一对应，提交时只映射一次 ——
 const createOpen = ref(false)
 const creating = ref(false)
 const formError = ref('')
-const form = ref({ source: '', company: '', jdMode: 'text' as 'text' | 'image', jdText: '', jdImage: '', greeting: '', intro: '', status: 'pending' })
+const form = ref({ source: '', company: '', jdMode: 'text' as 'text' | 'image', jdText: '', jdImage: '', greeting: '', intro: '', notes: '', status: 'applied' })
 const resumeFile = ref<UploadedFile | null>(null)
 const uploadingResume = ref(false)
 const compressing = ref(false)
@@ -83,7 +92,13 @@ const filtered = computed(() => (filter.value ? applications.value.filter((appli
 const counts = computed(() => Object.fromEntries(STATUSES.map((status) => [status.value, applications.value.filter((application) => application.status === status.value).length])))
 
 function statusMeta(value: string): StatusMeta {
-  return STATUSES.find((status) => status.value === value) || { value, label: value, tone: 'pill' }
+  return STATUSES.find((status) => status.value === value) || { value, label: LEGACY_LABELS[value] || value, tone: 'pill' }
+}
+/** 旧状态也要能在行内下拉里显示当前值，避免 select 显示原始英文。 */
+function statusOptions(application: Application) {
+  return application.status && !STATUSES.some((status) => status.value === application.status)
+    ? [...STATUSES, statusMeta(application.status)]
+    : STATUSES
 }
 /** 公司名是主标题；没填公司时用来源兜底，两条都没有才显示“未填写公司”，不留空标题。 */
 function titleOf(application: Application): string {
@@ -101,23 +116,13 @@ function formatDate(value: string | null): string {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
-/** 关键日期：有投递时间用它，没有就用创建时间，并写明是哪一种。 */
-function dateLabel(application: Application): string {
-  return application.applied_at ? `投递 ${formatDate(application.applied_at)}` : `创建 ${formatDate(application.created_at)}`
-}
-function allowedTargets(current: string): Array<{ value: string; label: string }> {
-  if (TERMINAL.includes(current)) return []
-  const index = FORWARD.indexOf(current)
-  const forward = FORWARD.slice(index + 1).map((value) => ({ value, label: statusMeta(value).label }))
-  const terminal = TERMINAL.map((value) => ({ value, label: statusMeta(value).label }))
-  return [...forward, ...terminal]
-}
-function editFor(application: Application) {
-  if (!statusEdits.value[application.id]) statusEdits.value[application.id] = { status: allowedTargets(application.status)[0]?.value || '', note: '' }
-  return statusEdits.value[application.id]
-}
 function toggleDetail(id: string) {
   expandedId.value = expandedId.value === id ? '' : id
+}
+function openImage(src: string, pdf = '') {
+  previewSrc.value = src
+  previewPdf.value = pdf
+  previewOpen.value = true
 }
 async function message(response: Response, fallback: string) {
   try {
@@ -149,7 +154,7 @@ function openCreate() {
 
 /** 关闭后清空表单：下次打开是干净状态，避免把上一条的公司名/JD 带到新记录。 */
 function resetForm() {
-  form.value = { source: '', company: '', jdMode: 'text', jdText: '', jdImage: '', greeting: '', intro: '', status: 'pending' }
+  form.value = { source: '', company: '', jdMode: 'text', jdText: '', jdImage: '', greeting: '', intro: '', notes: '', status: 'applied' }
   resumeFile.value = null
   formError.value = ''
   jdImageError.value = ''
@@ -185,6 +190,7 @@ async function create() {
         resume_file_id: resumeFile.value?.id || null,
         greeting: form.value.greeting,
         intro: form.value.intro,
+        notes: form.value.notes,
         status: form.value.status,
       }),
     })
@@ -256,22 +262,20 @@ async function onPickJdImage(event: Event) {
   }
 }
 
-async function changeStatus(application: Application) {
-  const edit = editFor(application)
-  if (!edit.status) return
+/** 投递情况直接改：选完即保存，不做状态机限制，也没有单独的“更新状态”步骤。 */
+async function changeStatus(application: Application, next: string) {
+  if (!next || next === application.status) return
   try {
     const response = await fetch(`/api/applications/${application.id}/status`, {
-      // 状态更新按“更新资源字段”用 PUT；后端同时保留 POST 兼容旧客户端。
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ status: edit.status, note: edit.note || null }),
+      body: JSON.stringify({ status: next, note: null }),
     })
-    if (!response.ok) throw new Error(await message(response, '状态更新失败'))
-    notice.value = `已更新为「${statusMeta(edit.status).label}」`
-    statusEdits.value[application.id] = { status: '', note: '' }
+    if (!response.ok) throw new Error(await message(response, '投递情况更新失败'))
+    notice.value = `投递情况已改为「${statusMeta(next).label}」`
     await load()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '状态更新失败'
+    error.value = cause instanceof Error ? cause.message : '投递情况更新失败'
   }
 }
 
@@ -285,7 +289,7 @@ onMounted(() => {
     <header class="page-head">
       <div>
         <h1>投递跟踪</h1>
-        <p class="lede">记录来源、公司名、岗位 JD、打招呼语与简历附件；不用先建岗位也能记一条投递。状态更新仍走服务端状态机，只追加历史。</p>
+        <p class="lede">记录来源、公司名、岗位 JD、打招呼语与简历附件；投递情况可随时自由修改，不限制顺序。</p>
       </div>
       <div class="actions">
         <span v-if="applications.length" class="pill">{{ applications.length }} 条投递</span>
@@ -332,25 +336,39 @@ onMounted(() => {
                 <span class="app-company">{{ titleOf(application) }}</span>
                 <span v-if="isLegacy(application)" class="pill">旧记录</span>
               </button>
-              <span :class="statusMeta(application.status).tone">{{ statusMeta(application.status).label }}</span>
+              <el-select
+                :model-value="application.status"
+                size="small"
+                class="status-select"
+                aria-label="修改投递情况"
+                @update:model-value="changeStatus(application, String($event))"
+              >
+                <el-option v-for="status in statusOptions(application)" :key="status.value" :label="status.label" :value="status.value" />
+              </el-select>
             </div>
-            <p class="app-sub">{{ application.source || '未填来源' }}<span class="sep">·</span>{{ dateLabel(application) }}</p>
+            <p class="app-sub">{{ application.source || '未填来源' }}</p>
 
             <dl class="app-facts">
               <div><dt>来源</dt><dd>{{ application.source || '—' }}</dd></div>
-              <div><dt>投递时间</dt><dd>{{ dateLabel(application) }}</dd></div>
               <div>
                 <dt>简历附件</dt>
-                <dd>
-                  <a v-if="application.resume_file_id" class="dl" :href="`/api/files/${application.resume_file_id}/download`">下载 PDF</a>
-                  <a v-else-if="application.document_id" class="dl" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF（旧记录）</a>
-                  <span v-else class="muted">未上传</span>
+                <dd v-if="application.resume_file_id" class="resume-thumb-cell">
+                  <button type="button" class="thumb-btn" aria-label="查看简历附件" @click="openImage(`/api/files/${application.resume_file_id}/preview.png`, `/api/files/${application.resume_file_id}/download`)">
+                    <img class="resume-thumb" :src="`/api/files/${application.resume_file_id}/preview.png`" alt="简历附件首图" loading="lazy" />
+                  </button>
+                  <a class="dl" :href="`/api/files/${application.resume_file_id}/download`">打开 PDF</a>
                 </dd>
+                <dd v-else-if="application.document_id">
+                  <a class="dl" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF（旧记录）</a>
+                </dd>
+                <dd v-else><span class="muted">未上传</span></dd>
               </div>
               <div>
                 <dt>岗位 JD</dt>
                 <dd>
-                  <img v-if="application.jd_mode === 'image' && application.jd_image" class="jd-thumb" :src="application.jd_image" alt="岗位 JD 截图缩略图" loading="lazy" />
+                  <button v-if="application.jd_mode === 'image' && application.jd_image" type="button" class="thumb-btn" aria-label="查看岗位 JD 图片" @click="openImage(application.jd_image)">
+                    <img class="jd-thumb" :src="application.jd_image" alt="岗位 JD 截图缩略图" loading="lazy" />
+                  </button>
                   <span v-else-if="application.jd_text">{{ jdSummary(application.jd_text) }}</span>
                   <span v-else class="muted">未填写</span>
                 </dd>
@@ -364,21 +382,14 @@ onMounted(() => {
               <button type="button" class="link" @click="toggleDetail(application.id)">历史 {{ application.events.length }}</button>
             </div>
 
-            <div v-if="allowedTargets(application.status).length" class="status-edit">
-              <el-select v-model="editFor(application).status" size="small" placeholder="下一状态" aria-label="下一投递情况">
-                <el-option v-for="target in allowedTargets(application.status)" :key="target.value" :label="target.label" :value="target.value" />
-              </el-select>
-              <el-input v-model="editFor(application).note" size="small" maxlength="1000" placeholder="备注（可选）" aria-label="状态备注" />
-              <el-button size="small" :disabled="!editFor(application).status" @click="changeStatus(application)">更新状态</el-button>
-            </div>
-            <p v-else class="terminal-note">该投递已进入终态，不再接受状态变更。</p>
-
             <div v-if="expandedId === application.id" class="app-detail">
               <div class="detail-grid">
                 <section>
                   <h4>岗位 JD</h4>
                   <p v-if="application.jd_text" class="detail-text">{{ application.jd_text }}</p>
-                  <img v-else-if="application.jd_image" class="jd-full" :src="application.jd_image" alt="岗位 JD 截图" />
+                  <button v-else-if="application.jd_image" type="button" class="thumb-btn" @click="openImage(application.jd_image)">
+                    <img class="jd-full" :src="application.jd_image" alt="岗位 JD 截图" />
+                  </button>
                   <p v-else class="muted">未填写。旧记录的 JD 在当时的岗位版本里。</p>
                 </section>
                 <section>
@@ -468,6 +479,10 @@ onMounted(() => {
           <span class="field-label">自我介绍</span>
           <el-input v-model="form.intro" type="textarea" :rows="3" maxlength="8000" placeholder="一两句话说明与岗位的匹配点" />
         </label>
+        <label class="field field-wide">
+          <span class="field-label">备注（可选）</span>
+          <el-input v-model="form.notes" type="textarea" :rows="2" maxlength="2000" placeholder="例如：内推人、跟进时间、面试反馈等" />
+        </label>
         <label class="field">
           <span class="field-label">投递情况</span>
           <el-select v-model="form.status">
@@ -483,6 +498,14 @@ onMounted(() => {
           <el-button type="primary" :loading="creating" @click="create">创建投递</el-button>
         </div>
       </template>
+    </el-dialog>
+
+    <!-- 图片查看：JD 截图/简历 PDF 首图共用；简历另给原始 PDF 链接。 -->
+    <el-dialog v-model="previewOpen" title="查看图片" width="min(760px, 94vw)">
+      <img v-if="previewSrc" class="preview-full" :src="previewSrc" alt="投递相关图片" />
+      <div v-if="previewPdf" class="preview-actions">
+        <a class="dl" :href="previewPdf" target="_blank" rel="noopener">打开原始 PDF</a>
+      </div>
     </el-dialog>
   </section>
 </template>
@@ -505,14 +528,22 @@ onMounted(() => {
 .app-sub { margin-top: 5px; color: var(--muted); font-size: 12.5px; }
 .app-sub .sep { margin: 0 6px; }
 
-/* 事实区：来源 / 投递时间 / 简历附件 / JD 摘要；窄屏降成单列，不横向滚动。 */
-.app-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 18px; margin: 14px 0 0; }
+/* 事实区：来源 / 简历附件 / JD 摘要；窄屏降成单列，不横向滚动。 */
+.app-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; margin: 14px 0 0; }
 .app-facts dt { color: var(--muted); font-size: 12px; }
 .app-facts dd { margin: 3px 0 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .app-facts .dl { color: var(--accent); }
 .app-facts .dl:hover { text-decoration: underline; text-underline-offset: 3px; }
 .muted { color: var(--muted); }
-.jd-thumb { width: 96px; max-height: 64px; object-fit: cover; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+/* 投递情况直接在卡片上改：选择框即保存，不再有“更新状态”按钮。 */
+.status-select { width: 158px; flex: 0 0 auto; }
+.thumb-btn { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.thumb-btn:hover { opacity: .86; }
+.jd-thumb, .resume-thumb { width: 96px; max-height: 64px; object-fit: cover; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.resume-thumb { width: 76px; max-height: 100px; object-fit: contain; background: var(--soft); }
+.resume-thumb-cell { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.preview-full { display: block; max-width: 100%; max-height: 72vh; margin: 0 auto; object-fit: contain; }
+.preview-actions { margin-top: 12px; text-align: center; }
 .app-notes { margin-top: 12px; color: var(--muted); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
 
 .app-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; }

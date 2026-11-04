@@ -322,6 +322,29 @@ def download_file(fid: str, session: Session = Depends(db), owner: str = Depends
     }
     return FileResponse(path, media_type="application/pdf", headers=headers)
 
+@router.get("/files/{fid}/preview.png")
+def preview_file_png(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """投递卡片用：把 PDF 简历附件第一页渲染成 PNG 缩略图。
+
+    为什么不存缩略图文件：附件可能很多，按需渲染 + 浏览器缓存更简单；只读第一页、
+    2 倍清晰度，足够卡片展示。原始 PDF 仍通过 /download 打开。
+    """
+    row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if row is None: err("file_not_found", 404)
+    if Path(row.filename).suffix.lower() != ".pdf": err("file_not_pdf")
+    try: path = storage_path(row.storage_key)
+    except ValueError: err("file_not_found", 404)
+    if not path.exists(): err("file_not_found", 404)
+    try:
+        import pymupdf
+        with pymupdf.open(str(path)) as document:
+            page = document.load_page(0)
+            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
+            data = pixmap.tobytes("png")
+    except Exception:
+        err("file_preview_failed")
+    return Response(content=data, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
 @router.get("/tasks")
 def list_tasks(limit: int = 20, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """最近任务（上传提取/AI/PDF）；只给状态与错误码，不返回正文。"""

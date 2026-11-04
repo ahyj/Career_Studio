@@ -9,8 +9,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# 2026-11-04 用户指定投递情况：已投递 / 面试（一面、二面、三面）/ 笔试 / Offer（已同意、已拒绝）。
+# 旧状态仍保留在枚举里，保证老记录能被序列化与旧客户端读取；新 UI 只展示新选项。
 ApplicationStatus = Literal[
-    "pending", "applied", "screening", "assessment", "interview", "offer", "rejected", "withdrawn"
+    "applied", "interview_1", "interview_2", "interview_3", "assessment",
+    "offer_accepted", "offer_declined",
+    # 旧状态（兼容历史记录）
+    "pending", "screening", "interview", "offer", "rejected", "withdrawn",
 ]
 
 # 图片模式的 JD 只接受浏览器 canvas 压缩后的 data URL；与 services.matching 的前缀一致。

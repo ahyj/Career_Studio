@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session
 
 from app.models import Application, ApplicationEvent, Document, File, JobVersion, ResumeVersion
 
-# 正向流程允许跳级（如直接面试），但只能向后；拒绝/主动终止可从任意未终结状态进入。
-STATUS_ORDER = ["pending", "applied", "screening", "assessment", "interview", "offer"]
-TERMINAL_STATUSES = {"rejected", "withdrawn"}
-ALL_STATUSES = set(STATUS_ORDER) | TERMINAL_STATUSES
+# 2026-11-04 用户要求投递情况可自由修改，不再限制状态机顺序。
+# 新选项：已投递 / 一面 / 二面 / 三面 / 笔试 / Offer 已同意 / Offer 已拒绝。
+STATUS_ORDER = ["applied", "interview_1", "interview_2", "interview_3", "assessment", "offer_accepted", "offer_declined"]
+# 旧记录状态仍可序列化/更新；新 UI 只给新选项。
+LEGACY_STATUSES = {"pending", "screening", "interview", "offer", "rejected", "withdrawn"}
+ALL_STATUSES = set(STATUS_ORDER) | LEGACY_STATUSES
 
 # 字段上限：与 schemas.application 的 max_length 对齐，Pydantic 已拦一遍，服务层再
 # 兜一次是为了防止内部调用（脚本/导入）绕过校验写进超长正文。
@@ -202,26 +204,15 @@ def create_application(
     return application
 
 
-def _transition_allowed(current: str, target: str) -> bool:
-    """状态机：正向可跳级但不可回退；拒绝/主动终止可从任意未终结状态进入。"""
-    if current == target:
-        return False
-    if target in TERMINAL_STATUSES:
-        return current not in TERMINAL_STATUSES
-    if current in TERMINAL_STATUSES:
-        return False
-    return STATUS_ORDER.index(target) > STATUS_ORDER.index(current)
-
-
 def update_status(db: Session, owner: str, application_id: str, target: str, note: str | None = None) -> Application:
-    """更新当前状态并追加事件；非法目标/回退直接拒绝，不改历史。"""
+    """自由更新投递情况并追加一条事件；不再限制前进/回退顺序。"""
     if target not in ALL_STATUSES:
         raise ValueError("invalid_application_status")
     application = db.query(Application).filter_by(id=application_id, owner_id=owner).first()
     if application is None:
         raise ValueError("application_not_found")
-    if not _transition_allowed(application.status, target):
-        raise ValueError("invalid_status_transition")
+    if application.status == target:
+        return application
 
     application.events.append(
         ApplicationEvent(owner_id=owner, from_status=application.status, to_status=target, note=note)
