@@ -39,7 +39,7 @@ from app.services.resumes import *
 from app.services.matching import clean_company, clean_jd_image, create_match, get_match, list_jobs, list_matches, list_resumes, serialize_match, update_job_version
 from app.services.ai import apply_suggestions, cancel_run, decide, prepare, queue_run, retry_run, run_ai, run_mock
 from app.services.documents import create_document, get_document, list_published_templates
-from app.services.applications import create_application, get_application, list_applications, serialize_application, update_status
+from app.services.applications import create_application, get_application, list_applications, serialize_application, update_notes, update_status
 from app.services import cover_letters as cover_letter_service
 from app.services import interview_preps as interview_prep_service
 from app.services import profile_completion as profile_completion_service
