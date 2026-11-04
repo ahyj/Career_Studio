@@ -927,10 +927,10 @@ onBeforeUnmount(() => {
                     <el-checkbox :model-value="itemEnd(item) === '至今'" :disabled="readonly" @update:model-value="setItemCurrent(item, Boolean($event))">至今</el-checkbox>
                   </div>
                 </div>
-                <label class="field wide">
+                <div class="field wide">
                   <span class="field-label">项目描述</span>
                   <RichTextEditor v-model="item.data.description" :disabled="readonly" placeholder="写清项目背景、你负责的部分、技术难点与结果" />
-                </label>
+                </div>
               </div>
 
               <div v-else-if="card.key === 'education'" class="fields item-fields">
@@ -965,10 +965,10 @@ onBeforeUnmount(() => {
               </div>
 
               <div v-else-if="card.key === 'summary'" class="fields item-fields">
-                <label class="field wide">
+                <div class="field wide">
                   <span class="field-label">个人简介</span>
                   <RichTextEditor v-model="item.data.text" :disabled="readonly" placeholder="2–3 句话，只写能被核对的事实" />
-                </label>
+                </div>
               </div>
 
               <div v-else-if="card.key === 'skills'" class="fields item-fields">
