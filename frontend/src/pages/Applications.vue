@@ -261,7 +261,8 @@ async function changeStatus(application: Application) {
   if (!edit.status) return
   try {
     const response = await fetch(`/api/applications/${application.id}/status`, {
-      method: 'POST',
+      // 状态更新按“更新资源字段”用 PUT；后端同时保留 POST 兼容旧客户端。
+      method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ status: edit.status, note: edit.note || null }),
     })
