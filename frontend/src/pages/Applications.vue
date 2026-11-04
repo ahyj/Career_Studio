@@ -70,8 +70,11 @@ const error = ref('')
 const notice = ref('')
 const applications = ref<Application[]>([])
 const filter = ref('')
-const expandedId = ref('')
-// 图片查看：JD 截图与简历 PDF 首图共用同一个大图弹窗；简历另给「打开 PDF」。
+// 详情改为弹窗：展示页只读，投递情况/备注等修改都在详情里完成。
+const detailOpen = ref(false)
+const detailTarget = ref<Application | null>(null)
+const detailStatus = ref('')
+const detailSaving = ref(false)
 const previewOpen = ref(false)
 const previewSrc = ref('')
 const previewPdf = ref('')
@@ -80,6 +83,8 @@ const noteOpen = ref(false)
 const noteTarget = ref<Application | null>(null)
 const noteText = ref('')
 const noteSaving = ref(false)
+// PDF 缩略图按需渲染；后端未更新/渲染失败时退化成 PDF 标记，避免破图。
+const previewErrors = ref<Record<string, boolean>>({})
 
 // —— 新建弹窗状态：字段名与后端 CreateIn 一一对应，提交时只映射一次 ——
 const createOpen = ref(false)
@@ -117,17 +122,21 @@ function jdSummary(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length > 60 ? `${flat.slice(0, 60)}…` : flat
 }
-function formatDate(value: string | null): string {
-  if (!value) return '—'
-  return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-function toggleDetail(id: string) {
-  expandedId.value = expandedId.value === id ? '' : id
+function openDetail(application: Application) {
+  detailTarget.value = application
+  detailStatus.value = application.status
+  detailOpen.value = true
 }
 function openImage(src: string, pdf = '') {
   previewSrc.value = src
   previewPdf.value = pdf
   previewOpen.value = true
+}
+function viewResume(fileId: string) {
+  window.open(`/api/files/${fileId}/view`, '_blank', 'noopener')
+}
+function markPreviewError(fileId: string) {
+  previewErrors.value[fileId] = true
 }
 
 function openNote(application: Application) {
@@ -295,19 +304,27 @@ async function onPickJdImage(event: Event) {
 }
 
 /** 投递情况直接改：选完即保存，不做状态机限制，也没有单独的“更新状态”步骤。 */
-async function changeStatus(application: Application, next: string) {
-  if (!next || next === application.status) return
+async function saveDetailStatus() {
+  const application = detailTarget.value
+  const next = detailStatus.value
+  if (!application || !next || next === application.status || detailSaving.value) return
+  detailSaving.value = true
+  error.value = ''
   try {
+    // 用 POST 兼容旧/新路由；新后端已取消状态机顺序限制。
     const response = await fetch(`/api/applications/${application.id}/status`, {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ status: next, note: null }),
     })
     if (!response.ok) throw new Error(await message(response, '投递情况更新失败'))
     notice.value = `投递情况已改为「${statusMeta(next).label}」`
+    detailOpen.value = false
     await load()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '投递情况更新失败'
+  } finally {
+    detailSaving.value = false
   }
 }
 
@@ -364,19 +381,11 @@ onMounted(() => {
         <ul class="app-list">
           <li v-for="application in filtered" :key="application.id" class="app-card">
             <div class="app-top">
-              <button type="button" class="app-title" :aria-expanded="expandedId === application.id" @click="toggleDetail(application.id)">
+              <button type="button" class="app-title" @click="openDetail(application)">
                 <span class="app-company">{{ titleOf(application) }}</span>
                 <span v-if="isLegacy(application)" class="pill">旧记录</span>
               </button>
-              <el-select
-                :model-value="application.status"
-                size="small"
-                class="status-select"
-                aria-label="修改投递情况"
-                @update:model-value="changeStatus(application, String($event))"
-              >
-                <el-option v-for="status in statusOptions(application)" :key="status.value" :label="status.label" :value="status.value" />
-              </el-select>
+              <span :class="statusMeta(application.status).tone">{{ statusMeta(application.status).label }}</span>
             </div>
             <p class="app-sub">{{ application.source || '未填来源' }}</p>
 
@@ -384,15 +393,13 @@ onMounted(() => {
               <div><dt>来源</dt><dd>{{ application.source || '—' }}</dd></div>
               <div>
                 <dt>简历附件</dt>
-                <dd v-if="application.resume_file_id" class="resume-thumb-cell">
-                  <button type="button" class="thumb-btn" aria-label="查看简历附件" @click="openImage(`/api/files/${application.resume_file_id}/preview.png`, `/api/files/${application.resume_file_id}/download`)">
-                    <img class="resume-thumb" :src="`/api/files/${application.resume_file_id}/preview.png`" alt="简历附件首图" loading="lazy" />
+                <dd v-if="application.resume_file_id">
+                  <button type="button" class="thumb-btn" aria-label="查看简历内容" title="查看简历内容" @click="viewResume(application.resume_file_id)">
+                    <img v-if="!previewErrors[application.resume_file_id]" class="resume-thumb" :src="`/api/files/${application.resume_file_id}/preview.png`" alt="简历附件首图" loading="lazy" @error="markPreviewError(application.resume_file_id)" />
+                    <span v-else class="pdf-badge">PDF<br />查看</span>
                   </button>
-                  <a class="dl" :href="`/api/files/${application.resume_file_id}/download`">打开 PDF</a>
                 </dd>
-                <dd v-else-if="application.document_id">
-                  <a class="dl" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF（旧记录）</a>
-                </dd>
+                <dd v-else-if="application.document_id"><a class="dl" :href="`/api/documents/${application.document_id}/pdf`">下载 PDF（旧记录）</a></dd>
                 <dd v-else><span class="muted">未上传</span></dd>
               </div>
               <div>
@@ -407,44 +414,11 @@ onMounted(() => {
               </div>
             </dl>
 
-            <p class="app-notes">
-              备注：{{ application.notes || '未填写' }}
-              <button type="button" class="link" @click="openNote(application)">{{ application.notes ? '修改备注' : '添加备注' }}</button>
-            </p>
+            <p v-if="application.notes" class="app-notes">备注：{{ application.notes }}</p>
 
             <div class="app-links">
-              <button type="button" class="link" @click="toggleDetail(application.id)">{{ expandedId === application.id ? '收起详情' : '展开详情' }}</button>
-              <button type="button" class="link" @click="toggleDetail(application.id)">历史 {{ application.events.length }}</button>
-            </div>
-
-            <div v-if="expandedId === application.id" class="app-detail">
-              <div class="detail-grid">
-                <section>
-                  <h4>岗位 JD</h4>
-                  <p v-if="application.jd_text" class="detail-text">{{ application.jd_text }}</p>
-                  <button v-else-if="application.jd_image" type="button" class="thumb-btn" @click="openImage(application.jd_image)">
-                    <img class="jd-full" :src="application.jd_image" alt="岗位 JD 截图" />
-                  </button>
-                  <p v-else class="muted">未填写。旧记录的 JD 在当时的岗位版本里。</p>
-                </section>
-                <section>
-                  <h4>打招呼语</h4>
-                  <p class="detail-text">{{ application.greeting || '未填写' }}</p>
-                </section>
-                <section>
-                  <h4>自我介绍</h4>
-                  <p class="detail-text">{{ application.intro || '未填写' }}</p>
-                </section>
-              </div>
-              <ol class="timeline">
-                <li v-for="event in application.events" :key="event.id">
-                  <span class="dot" aria-hidden="true" />
-                  <div>
-                    <strong>{{ event.from_status ? `${statusMeta(event.from_status).label} → ` : '' }}{{ statusMeta(event.to_status).label }}</strong>
-                    <small>{{ formatDate(event.created_at) }}{{ event.note ? ` · ${event.note}` : '' }}</small>
-                  </div>
-                </li>
-              </ol>
+              <button type="button" class="link" @click="openNote(application)">{{ application.notes ? '修改备注' : '添加备注' }}</button>
+              <button type="button" class="link" @click="openDetail(application)">查看详情</button>
             </div>
           </li>
         </ul>
@@ -551,6 +525,62 @@ onMounted(() => {
         <el-button type="primary" :loading="noteSaving" @click="saveNote">保存备注</el-button>
       </template>
     </el-dialog>
+
+    <!-- 详情弹窗：展示页只读，投递情况在这里修改；下载 PDF 也放在这里。 -->
+    <el-dialog v-model="detailOpen" title="投递详情" width="min(760px, 94vw)">
+      <template v-if="detailTarget">
+        <div class="detail-head">
+          <div>
+            <h3>{{ titleOf(detailTarget) }}</h3>
+            <p class="muted">{{ detailTarget.source || '未填来源' }}</p>
+          </div>
+          <div class="detail-status">
+            <el-select v-model="detailStatus" size="small" aria-label="修改投递情况">
+              <el-option v-for="status in statusOptions(detailTarget)" :key="status.value" :label="status.label" :value="status.value" />
+            </el-select>
+            <el-button size="small" :loading="detailSaving" :disabled="detailStatus === detailTarget.status" @click="saveDetailStatus">保存投递情况</el-button>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <section>
+            <h4>岗位 JD</h4>
+            <p v-if="detailTarget.jd_text" class="detail-text">{{ detailTarget.jd_text }}</p>
+            <button v-else-if="detailTarget.jd_image" type="button" class="thumb-btn" @click="openImage(detailTarget.jd_image)">
+              <img class="jd-full" :src="detailTarget.jd_image" alt="岗位 JD 截图" />
+            </button>
+            <p v-else class="muted">未填写。</p>
+          </section>
+          <section>
+            <h4>打招呼语</h4>
+            <p class="detail-text">{{ detailTarget.greeting || '未填写' }}</p>
+          </section>
+          <section>
+            <h4>自我介绍</h4>
+            <p class="detail-text">{{ detailTarget.intro || '未填写' }}</p>
+          </section>
+          <section>
+            <h4>简历附件</h4>
+            <div v-if="detailTarget.resume_file_id" class="detail-actions">
+              <button type="button" class="thumb-btn" @click="viewResume(detailTarget.resume_file_id)">
+                <img v-if="!previewErrors[detailTarget.resume_file_id]" class="resume-thumb" :src="`/api/files/${detailTarget.resume_file_id}/preview.png`" alt="简历附件首图" @error="markPreviewError(detailTarget.resume_file_id)" />
+                <span v-else class="pdf-badge">PDF<br />查看</span>
+              </button>
+              <div class="detail-actions-col">
+                <button type="button" class="link" @click="viewResume(detailTarget.resume_file_id)">查看简历</button>
+                <a class="link" :href="`/api/files/${detailTarget.resume_file_id}/download`">下载 PDF</a>
+              </div>
+            </div>
+            <a v-else-if="detailTarget.document_id" class="dl" :href="`/api/documents/${detailTarget.document_id}/pdf`">下载 PDF（旧记录）</a>
+            <p v-else class="muted">未上传</p>
+          </section>
+          <section>
+            <h4>备注</h4>
+            <p class="detail-text">{{ detailTarget.notes || '未填写' }}</p>
+          </section>
+        </div>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -579,39 +609,33 @@ onMounted(() => {
 .app-facts .dl { color: var(--accent); }
 .app-facts .dl:hover { text-decoration: underline; text-underline-offset: 3px; }
 .muted { color: var(--muted); }
-/* 投递情况直接在卡片上改：选择框即保存，不再有“更新状态”按钮。 */
-.status-select { width: 158px; flex: 0 0 auto; }
 .thumb-btn { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
 .thumb-btn:hover { opacity: .86; }
 .jd-thumb, .resume-thumb { width: 96px; max-height: 64px; object-fit: cover; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .resume-thumb { width: 76px; max-height: 100px; object-fit: contain; background: var(--soft); }
-.resume-thumb-cell { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.pdf-badge { display: grid; width: 76px; min-height: 90px; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--soft); color: var(--muted); font-size: 12px; line-height: 1.35; }
 .preview-full { display: block; max-width: 100%; max-height: 72vh; margin: 0 auto; object-fit: contain; }
 .preview-actions { margin-top: 12px; text-align: center; }
 .app-notes { margin-top: 12px; color: var(--muted); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
 
-.app-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; }
+/* 卡片操作放右下：添加备注 / 查看详情并排，不再往下展开详情。 */
+.app-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; margin-top: 12px; }
 .app-links .link { font-size: 12.5px; }
 .app-links .link:hover { color: var(--ink); }
 
-/* 状态更新：下拉 + 备注 + 按钮；行内三段，窄屏堆叠。 */
-.status-edit { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--row-line); align-items: center; }
-.status-edit :deep(.el-select), .status-edit :deep(.el-input) { width: 100%; }
-.terminal-note { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--row-line); color: var(--muted); font-size: 12px; }
-/* 禁用态仍要可读：Element 默认禁用字色落在浅灰底上对比不足。 */
-.status-edit :deep(.el-button.is-disabled) { background: var(--soft); border-color: var(--control-line); color: var(--muted); }
-
-/* 详情：展开后先看 JD/打招呼语/自我介绍，再看追加式历史。 */
-.app-detail { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+/* 详情弹窗：标题 + 投递情况修改在同一行，下面三列事实。 */
+.detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.detail-head h3 { margin: 0; font-size: 16px; }
+.detail-head p { margin: 4px 0 0; font-size: 12.5px; }
+.detail-status { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.detail-status :deep(.el-select) { width: 150px; }
 .detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 20px; }
 .detail-grid h4 { margin-bottom: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .detail-text { margin: 0; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .jd-full { display: block; max-width: 100%; margin-top: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.timeline { list-style: none; margin: 16px 0 0; padding: 12px 0 0; border-top: 1px solid var(--row-line); display: grid; gap: 8px; }
-.timeline li { display: flex; gap: 10px; align-items: flex-start; }
-.dot { width: 7px; height: 7px; margin-top: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--control-line); }
-.timeline strong { display: block; font-size: 12.5px; font-weight: 600; }
-.timeline small { color: var(--muted); font-size: 12px; }
+.detail-actions { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.detail-actions-col { display: grid; gap: 8px; align-content: start; }
+.detail-actions-col .link { font-size: 12.5px; text-align: left; }
 
 /* 筛选条：只改变展示；计数在本机数据里算，不请求接口。 */
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -645,7 +669,7 @@ onMounted(() => {
 .form-error { margin-top: 12px; padding: 9px 12px; border-radius: var(--radius-sm); background: var(--state-warn-bg); color: var(--warn); font-size: 13px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 
-/* 断点：≤1150 事实两列；≤900 单列（详情、状态更新、弹窗表单一起降列）。 */
+/* 断点：≤1150 事实两列；≤900 单列（详情、弹窗表单一起降列）。 */
 @media (max-width: 1150px) {
   .app-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -653,8 +677,7 @@ onMounted(() => {
 @media (max-width: 900px) {
   .app-facts { grid-template-columns: 1fr; }
   .detail-grid { grid-template-columns: 1fr; }
-  .status-edit { grid-template-columns: 1fr; }
-  .status-edit :deep(.el-button) { width: 100%; }
+  .detail-head { flex-direction: column; }
   .create-grid { grid-template-columns: 1fr; }
   .app-top { flex-direction: column; align-items: flex-start; gap: 6px; }
 }

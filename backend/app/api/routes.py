@@ -322,6 +322,18 @@ def download_file(fid: str, session: Session = Depends(db), owner: str = Depends
     }
     return FileResponse(path, media_type="application/pdf", headers=headers)
 
+@router.get("/files/{fid}/view")
+def view_file_pdf(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
+    """在浏览器内联查看简历 PDF（不是下载）；下载仍走 /download。"""
+    row = session.query(File).filter_by(id=fid, owner_id=owner).filter(File.deleted_at.is_(None)).first()
+    if row is None: err("file_not_found", 404)
+    if Path(row.filename).suffix.lower() != ".pdf": err("file_not_pdf")
+    try: path = storage_path(row.storage_key)
+    except ValueError: err("file_not_found", 404)
+    if not path.exists(): err("file_not_found", 404)
+    headers = {"Content-Disposition": f"inline; filename=\"resume.pdf\"; filename*=UTF-8''{quote(row.filename, safe='')}"}
+    return FileResponse(path, media_type="application/pdf", headers=headers)
+
 @router.get("/files/{fid}/preview.png")
 def preview_file_png(fid: str, session: Session = Depends(db), owner: str = Depends(current_owner)):
     """投递卡片用：把 PDF 简历附件第一页渲染成 PNG 缩略图。
