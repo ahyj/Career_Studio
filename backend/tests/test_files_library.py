@@ -31,6 +31,7 @@ def test_upload_markdown_appears_in_library_with_text_status():
 
 
 def test_tasks_list_shows_extract_result_without_text():
+    existing_ids = {task["id"] for task in client.get("/api/tasks").json()}
     upload = client.post(
         "/api/files",
         headers={"x-filename": "tasks.md", "content-type": "text/markdown"},
@@ -38,7 +39,7 @@ def test_tasks_list_shows_extract_result_without_text():
     )
     assert upload.status_code == 200
     tasks = client.get("/api/tasks").json()
-    assert tasks
-    assert {task["kind"] for task in tasks} <= {"extract_file", "ai_run", "document_render"}
-    assert all("text" not in task for task in tasks)
-    assert any(task["kind"] == "extract_file" and task["status"] == "succeeded" for task in tasks)
+    [task] = [row for row in tasks if row["id"] not in existing_ids]
+    assert task["kind"] == "extract_file"
+    assert task["status"] == "succeeded"
+    assert "text" not in task

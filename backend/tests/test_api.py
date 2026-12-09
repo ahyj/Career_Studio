@@ -103,7 +103,7 @@ def test_preview_escapes_user_content_before_and_after_confirm():
     """
     resume=client.post("/api/resumes",json={"title":"转义预览"}).json(); version=resume["versions"][0]
     saved=client.put(f"/api/resume-versions/{version['id']}/items",json={"revision":version["revision"],"items":[
-        {"item_type":"basics","data":{"name":"<script>alert(1)</script>","title":"求职<b>简历</b>","city":"中文正文保留"},"position":0,"visible":True},
+        {"item_type":"basics","data":{"name":"<script>alert(1)</script>","title":"求职<b>简历</b>","city":"中文正文保留","fields":{"city":{"show":True}}},"position":0,"visible":True},
         {"item_type":"project","data":{"name":"项目","bullets":["\"><img src=x onerror=alert(1)> 中文项目"]},"position":1,"visible":True},
     ]})
     assert saved.status_code==200

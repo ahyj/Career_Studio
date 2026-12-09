@@ -9,9 +9,9 @@ JSON 里猜字段。投影只读版本条目，不修改原条目，也不复制
 PDF/DOCX 一律不得传，避免草稿未经确认就被导出成正式文件。
 """
 import re
-from html import escape as html_escape
 
 from markupsafe import Markup
+from markupsafe import escape as html_escape
 from sqlalchemy.orm import Session
 
 from app.models import Document, ResumeVersion, Template, TemplateVersion
@@ -88,7 +88,7 @@ def _rich_text(value) -> Markup:
     if not text:
         return Markup("")
     if not _RICH_TAG_RE.search(text):
-        return Markup(html_escape(text).replace("\n", "<br>"))
+        return html_escape(text).replace("\n", Markup("<br>"))
     pieces: list[str] = []
     position = 0
     for match in re.finditer(r"<[^>]*>", text):

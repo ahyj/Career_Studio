@@ -409,3 +409,10 @@
 - 验证：按用户要求未跑 pytest/vitest/build/e2e；仅 py_compile/app import、Vue SFC 解析、PDF 样本解析前后对比、迁移 `0022` 已应用到 PG 开发库。
 - 遗留：富文本仅支持基础标签；预览/PDF 的章节标题放大是全局 CSS，模板个别覆盖可能生效不完全；旧 `/jobs` 等深链无 redirect；功能下线后的旧后端代码仍待后续清理。
 - 追加（同日）：用户要求把四个页面加回；已从 `c25b348` 恢复 `Jobs.vue`/`Compare.vue`/`Batch.vue`/`Suggestions.vue` 与 jobsPage/compare/profileQuestions/suggestionType 及 spec，恢复路由与侧栏导航；Workspace 暂不恢复岗位/匹配卡片，后端无需改动。
+
+## 2026-12-09 Step 7 CI 回归修复
+
+- 简历富文本与 Jinja 模板统一使用 MarkupSafe 转义，纯文本换行仍渲染为 `<br>`。经用户确认，转义用例显式开启城市显示，保留原断言。
+- 投递测试覆盖跳级、回退和从拒绝改为 Offer，校验追加事件。上传任务列表测试只断言本次上传新增的任务。回收站文档测试改用已发布的经典模板版本。
+- E2E job 在 Node 安装前配置 pnpm 9。YAML 解析确认 pnpm 安装与 E2E 脚本顺序，GitHub Actions 待推送后验证。
+- 本地后端全量 313 通过，1 条 Starlette 弃用警告。编译检查与 `git diff --check` 通过。

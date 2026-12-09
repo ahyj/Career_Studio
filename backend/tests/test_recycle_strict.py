@@ -10,7 +10,7 @@ from app.integrations.dify import MockDifyClient
 from app.main import app
 
 client = TestClient(app)
-CLASSIC_TEMPLATE_ID = "00000000-0000-4000-8000-000000000011"
+CLASSIC_TEMPLATE_VERSION_ID = "00000000-0000-4000-8000-000000000032"
 
 
 def _resume_with_items(title: str = "严格拦截简历") -> tuple[str, str, int]:
@@ -61,11 +61,11 @@ def test_deleted_resume_blocks_all_version_endpoints():
     assert client.get(f"/api/resume-versions/{other_version_id}/diff/{version_id}").status_code == 404
     assert client.post(
         f"/api/resume-versions/{version_id}/documents",
-        json={"template_version_id": CLASSIC_TEMPLATE_ID},
+        json={"template_version_id": CLASSIC_TEMPLATE_VERSION_ID},
     ).status_code == 404
     assert client.get(
         f"/api/resume-versions/{version_id}/preview.pdf",
-        params={"template_version_id": CLASSIC_TEMPLATE_ID},
+        params={"template_version_id": CLASSIC_TEMPLATE_VERSION_ID},
     ).status_code == 404
     assert client.post(
         "/api/ai/preparations",
@@ -90,11 +90,11 @@ def test_deleted_resume_blocks_all_version_endpoints():
     assert client.post(f"/api/resume-versions/{version_id}/confirm").status_code == 200
     assert client.get(
         f"/api/resume-versions/{version_id}/preview.pdf",
-        params={"template_version_id": CLASSIC_TEMPLATE_ID},
+        params={"template_version_id": CLASSIC_TEMPLATE_VERSION_ID},
     ).status_code == 200
     assert client.post(
         f"/api/resume-versions/{version_id}/documents",
-        json={"template_version_id": CLASSIC_TEMPLATE_ID},
+        json={"template_version_id": CLASSIC_TEMPLATE_VERSION_ID},
     ).status_code == 200
     assert client.get(f"/api/resume-versions/{version_id}/diff/{other_version_id}").status_code == 200
     assert client.post(
@@ -163,11 +163,11 @@ def test_active_versions_keep_previous_behavior():
     assert client.get(f"/api/resume-versions/{version_id}/preview").status_code == 200
     assert client.get(
         f"/api/resume-versions/{version_id}/preview.pdf",
-        params={"template_version_id": CLASSIC_TEMPLATE_ID},
+        params={"template_version_id": CLASSIC_TEMPLATE_VERSION_ID},
     ).status_code == 200
     assert client.post(
         f"/api/resume-versions/{version_id}/documents",
-        json={"template_version_id": CLASSIC_TEMPLATE_ID},
+        json={"template_version_id": CLASSIC_TEMPLATE_VERSION_ID},
     ).status_code == 200
     assert client.put(
         f"/api/resume-versions/{version_id}/items",

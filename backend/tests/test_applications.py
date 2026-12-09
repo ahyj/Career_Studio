@@ -105,7 +105,7 @@ def test_create_application_rejects_invalid_references():
     assert mismatch.status_code == 400 and mismatch.json()["detail"]["code"] == "document_version_mismatch"
 
 
-def test_status_machine_allows_forward_skip_and_records_events():
+def test_status_changes_allow_skips_and_reversals_and_record_events():
     application = client.post("/api/applications", json=_payload()).json()
     first = client.post(f"/api/applications/{application['id']}/status", json={"status": "interview", "note": "跳过笔试"})
     assert first.status_code == 200, first.text
@@ -116,13 +116,25 @@ def test_status_machine_allows_forward_skip_and_records_events():
     assert updated["events"][-1]["note"] == "跳过笔试"
 
     backward = client.post(f"/api/applications/{application['id']}/status", json={"status": "screening"})
-    assert backward.status_code == 400 and backward.json()["detail"]["code"] == "invalid_status_transition"
+    assert backward.status_code == 200, backward.text
+    reversed_status = backward.json()
+    assert reversed_status["status"] == "screening"
+    assert reversed_status["events"][:-1] == updated["events"]
+    event = reversed_status["events"][-1]
+    assert event["from_status"] == "interview"
+    assert event["to_status"] == "screening"
+    assert event["note"] is None
 
     rejected = client.post(f"/api/applications/{application['id']}/status", json={"status": "rejected", "note": "岗位关闭"})
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "rejected"
     after_terminal = client.post(f"/api/applications/{application['id']}/status", json={"status": "offer"})
-    assert after_terminal.status_code == 400
+    assert after_terminal.status_code == 200, after_terminal.text
+    reopened = after_terminal.json()
+    assert reopened["status"] == "offer"
+    assert reopened["events"][:-1] == rejected.json()["events"]
+    assert reopened["events"][-1]["from_status"] == "rejected"
+    assert reopened["events"][-1]["to_status"] == "offer"
 
 
 def test_applied_status_sets_applied_at_once():
