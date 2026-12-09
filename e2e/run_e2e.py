@@ -8,7 +8,7 @@
 - 在临时目录建独立 SQLite（不碰开发库），跑 alembic upgrade head；
 - 启动 8010 API、8010 对应 Worker、5180 Vite（避开开发服务的 8000/5173）；
 - 用 Playwright（系统 Chrome/Edge）跑工作台/资料库/简历导出 PDF/投递/设置五条流程；
-- 结束后清理进程与临时目录；失败时把截图写进临时目录并打印路径。
+- 结束后清理子进程；失败时保留临时目录并打印各进程日志末尾。
 """
 import json
 import os
@@ -162,7 +162,7 @@ def main() -> int:
     start([sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8010", "--host", "127.0.0.1"], BACKEND)
     start([sys.executable, "-m", "app.tasks.worker"], BACKEND)
     node = shutil.which("node") or "node"
-    start([node, "node_modules/vite/bin/vite.js", "--port", "5180", "--strictPort"], FRONTEND)
+    start([node, "node_modules/vite/bin/vite.js", "--port", "5180", "--strictPort", "--host", "127.0.0.1"], FRONTEND)
     wait(API + "/health")
     wait(WEB + "/")
     login_for_e2e()
@@ -301,6 +301,11 @@ finally:
     if exit_code == 0:
         shutil.rmtree(temp_root, ignore_errors=True)
     else:
+        # CI 销毁运行环境后无法读取临时目录，保留各子进程的最后 50 行。
+        for log_path in sorted(temp_root.glob("proc-*.log")):
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            print(f"--- {log_path.name} ---")
+            print("\n".join(lines[-50:]))
         print(f"保留失败现场: {temp_root}")
 
 sys.exit(exit_code)
