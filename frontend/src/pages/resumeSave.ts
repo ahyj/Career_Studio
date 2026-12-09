@@ -2,7 +2,7 @@
  * 简历保存载荷构造。
  * 从编辑器本地条目生成 PUT /api/resume-versions/{vid}/items 的 items 数组，
  * 只保留后端契约字段，避免把只读的条目 id 回传。
- * 契约：docs/handoffs/2026-11-01-resume-workspace-v2-contract.md §1.1、§1.2。
+ * 契约：docs/archive/handoffs/2026-11-01-resume-workspace-v2-contract.md §1.1、§1.2。
  */
 import { layoutItemData, type LayoutSettings } from './resumeEditor'
 

@@ -6,7 +6,7 @@
  * 边界：不请求网络、不读写 DOM；只有 compressPhoto 在浏览器调用时才触碰
  * document/Image/FileReader，因此其余函数可以直接在 Node 环境单测。
  * 被谁调用：Resumes.vue（编辑器 UI）与 resumeSave.ts（保存载荷里的 layout 条目）。
- * 契约：docs/handoffs/2026-11-01-resume-workspace-v2-contract.md §1、§2、§5。
+ * 契约：docs/archive/handoffs/2026-11-01-resume-workspace-v2-contract.md §1、§2、§5。
  */
 import type { ResumeItem } from './resumeSave'
 

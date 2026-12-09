@@ -5,7 +5,7 @@
  * 为什么单独拆出来：TemplatePicker / LivePreview / DocumentPanel 只负责数据装配与渲染，
  * URL 拼接、请求体构造、防抖、文案这些「一改就影响导出结果」的逻辑放在纯函数里，
  * 才能用 vitest 直接覆盖，不用挂 DOM。
- * 依赖契约 docs/handoffs/2026-11-01-resume-workspace-v2-contract.md §3、§4。
+ * 依赖契约 docs/archive/handoffs/2026-11-01-resume-workspace-v2-contract.md §3、§4。
  */
 import type { SaveItem } from './resumeSave'
 

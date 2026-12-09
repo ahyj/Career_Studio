@@ -6,13 +6,10 @@ AI 生产路径固定为 **Dify + 云模型**；AI 只产出候选，必须经�
 
 ## 当前状态
 
-- Step 0：主门禁达成（骨架/契约/CI）；页面/Dify 契约为简版。
-- Step 1–3：主门禁达成（上传/提取/查看、简历确认/恢复/预览页数、确定性匹配），剩余质量项已列在 `docs/08`。
-- Step 4：代码/Mock + **本地 Dify real smoke 通过**（WF-04 suggest→A6→决定→apply draft；WF-02 JD 提取候选）；AI03 账本字段已补；云端 Dify 仍需单独配置/复验。
-- Step 5：PDF 主链路达成（两套模板、预览=PDF、历史不可变、字号 options、>2 页提示）。
-- Step 6：投递记录/状态机/事件历史达成，E2E 覆盖。
-- Step 7：工作台、设置、资料库/任务抽屉、编辑器自动保存+核对勾选、E2E 5/5、CI、seed、发布清单（`docs/09`）完成。
-- 仍待后续：云端 Dify 复验、WF-02 接入后端、账本字段、剩余质量项（以 [`docs/08-实现状态与差异清单.md`](docs/08-实现状态与差异清单.md) 为准）。
+- 分支 `master`，迁移 head `0022`。2026-12-09 后端全量 313 passed，E2E Chrome 冒烟 5/5 通过；前端 vitest 与 `vite build` 本轮未跑。
+- 功能：简历列表/编辑工作台（9 套模板、自动保存）、岗位与匹配、岗位对比、批量匹配、建议审核、投递记录（可独立创建）、工作台、设置。
+- 已知断点：编辑页没有“确认版本”，新简历不能进入匹配/PDF/Word/投递；云端 Dify 需单独配置/复验。
+- 实现细节以 [`docs/08-实现状态与差异清单.md`](docs/08-实现状态与差异清单.md) 为准，接手见 [`docs/HANDOFF-V1.5.md`](docs/HANDOFF-V1.5.md) §0。
 
 ## 技术栈
 
@@ -138,14 +135,14 @@ uv run python ../e2e/run_e2e.py
 
 ```text
 backend/   FastAPI 应用、Alembic 迁移、测试、演示脚本
-frontend/  Vue 3 页面（工作台/简历/岗位/建议/文档/投递/设置）
-docs/      设计基线 00–07、实现状态 08、dev-log、handoffs
+frontend/  Vue 3 页面（工作台/简历/岗位/匹配/建议/投递/设置）
+docs/      设计基线 00–07、实现状态 08、验收 09、交接 HANDOFF-V1.5、dev-log；历史材料在 archive/
+e2e/       5 条端到端冒烟
 infra/     Dify 资产（contracts/prompts/specs/eval）
 ```
 
-## 已知缺口（MVP 收尾前）
+## 已知缺口
 
-- 真实 Dify smoke 与已发布 workflow 评估（外部依赖）。
-- 5 条 Step 7 e2e、上传/资料库 UI、任务抽屉、编辑器自动保存/“已核对事实”勾选。
-- 匹配剩余边界、PDF options/页数提示/字体逐字回归、投递看板与备注编辑。
-- CI 未包含 e2e/迁移往返；`ruff`/`pyright`/ESLint 尚未接入。
+- 云端 Dify 复验与已发布 workflow 评估（外部依赖）。
+- 编辑页无“确认版本”入口，新简历无法进入匹配/PDF/Word/投递主链路。
+- 前端 vitest 与 `vite build` 自 2026-11-03 后未复跑。
