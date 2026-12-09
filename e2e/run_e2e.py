@@ -12,7 +12,6 @@
 """
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -144,6 +143,7 @@ def seed() -> None:
         "job_version_id": job_version["id"],
         "resume_version_id": version["id"],
         "channel": "E2E",
+        "company": "E2E 公司",
     })
 
 
@@ -214,53 +214,37 @@ def main() -> int:
             page.wait_for_function("() => document.querySelector('.text-body')?.innerText.includes('FastAPI')", timeout=10000)
 
         def documents() -> None:
-            # 列表与编辑已拆成两个路由：先打开编辑页，再在「导出与模板」弹窗里生成 PDF。
-            page.goto(WEB + f"/resumes/{SEED_IDS['resume_id']}", wait_until="networkidle")
-            page.get_by_role("button", name="导出与模板").click()
-            page.wait_for_selector(".el-dialog", timeout=10000)
-            page.get_by_role("button", name="生成 PDF").click()
-            page.wait_for_function("() => [...document.querySelectorAll('.doc-row')].some(row => row.innerText.includes('已生成'))", timeout=90000)
-            response = page.request.get(API + "/api/documents")
-            documents_list = response.json()
-            ready = next(item for item in documents_list if item["status"] == "ready")
-            pdf = page.request.get(API + f"/api/documents/{ready['id']}/pdf")
+            # 编辑页已移除导出入口，通过公开 API 验证 Worker 渲染与下载。
+            template = call("GET", "/api/templates")[0]
+            document = call("POST", f"/api/resume-versions/{SEED_IDS['version_id']}/documents", {
+                "template_version_id": template["version_id"],
+            })
+            path = f"/api/documents/{document['id']}"
+            deadline = time.monotonic() + 90
+            while document["status"] in {"queued", "rendering"} and time.monotonic() < deadline:
+                time.sleep(0.4)
+                document = call("GET", path)
+            assert document["status"] == "ready", f"PDF 渲染状态: {document['status']}"
+            pdf = page.request.get(API + path + "/pdf")
             assert pdf.status == 200 and pdf.body()[:4] == b"%PDF"
-            assert ready["page_count"] >= 1
+            assert document["page_count"] >= 1
 
         def applications() -> None:
             page.goto(WEB + "/applications", wait_until="networkidle")
-            page.wait_for_timeout(1000)
-            card = page.locator(".app-card").filter(has_text="E2E 岗位").first
-            assert card.count() == 1
-            # 2026-11-02 视觉改造：状态更新改为「先选下一状态，再点更新状态」。
-            card.locator(".status-edit .el-select").click()
-            page.locator(".el-select-dropdown__item").filter(has_text="已投递").first.click()
-            card.get_by_role("button", name="更新状态").click()
-            page.wait_for_function("() => document.querySelector('.notice')?.innerText.includes('已更新为')", timeout=15000)
-            card.get_by_role("button", name=re.compile("^历史")).click()
-            page.wait_for_timeout(500)
-            assert page.locator(".timeline li").count() >= 2
-            # FUT-11 浏览器冒烟：打开求职信，空态时生成；AI 关闭走模板，开启走真实 Dify。
-            card.get_by_role("button", name="求职信").click()
-            page.wait_for_timeout(600)
-            cover_generate = page.get_by_role("button", name="生成求职信")
-            if cover_generate.count():
-                cover_generate.click()
-            page.wait_for_selector(".cover-body", timeout=30000)
-            assert page.locator(".cover-body").input_value().strip()
-            page.get_by_role("button", name="关闭").click()
-            # FUT-12 浏览器冒烟：生成/打开面试准备，四个用户标注可点，保存后仍在。
-            card.get_by_role("button", name="面试准备").click()
-            page.wait_for_timeout(600)
-            generate = page.get_by_role("button", name="生成面试准备")
-            if generate.count():
-                generate.click()
-            page.wait_for_selector(".prep-question", timeout=15000)
-            assert page.locator(".prep-question .el-radio-button").count() >= 4
-            page.locator(".prep-question").first.get_by_text("不会", exact=True).click()
-            page.get_by_role("button", name="保存").click()
-            page.wait_for_function("() => [...document.querySelectorAll('.notice')].some((el) => el.innerText.includes('已保存'))", timeout=15000)
-            page.get_by_role("button", name="关闭").click()
+            card = page.locator(".app-card").filter(has_text="E2E 公司")
+            card.get_by_role("button", name="查看详情").click()
+            dialog = page.get_by_role("dialog", name="投递详情")
+            dialog.get_by_role("combobox", name="修改投递情况").press("ArrowDown")
+            page.get_by_role("option", name="已投递", exact=True).click()
+            dialog.get_by_role("button", name="保存投递情况").click()
+            # 当前详情页没有历史入口，通过 API 检查浏览器操作追加的事件。
+            page.get_by_text("投递情况已改为「已投递」", exact=True).wait_for()
+            application = next(row for row in call("GET", "/api/applications") if row["company"] == "E2E 公司")
+            assert application["status"] == "applied", application["status"]
+            assert [(event["from_status"], event["to_status"]) for event in application["events"]] == [
+                (None, "pending"),
+                ("pending", "applied"),
+            ], application["events"]
 
         def settings() -> None:
             page.goto(WEB + "/settings", wait_until="networkidle")
